@@ -64,15 +64,25 @@ test('上方重要物品可從庫存、補貨及到期畫面返回，取消在�
   assert.equal($('favoriteCount').textContent, '1');
   assert.equal(document.querySelector('.nav [data-nav="home"]'), null);
   const favorites = $('favoriteCount').closest('button');
+  const selectedSummary = () => [...document.querySelectorAll('.summary [aria-current="page"]')];
+  assert.deepEqual(selectedSummary(), [favorites]);
   for (const [selector, screen] of [
     ['[data-view="inventory"]', 'inventoryScreen'], ['[data-view="shop"]', 'shopScreen'], ['[data-action="soon"]', 'inventoryScreen']
   ]) {
-    document.querySelector('.summary ' + selector).click();
+    const selected = document.querySelector('.summary ' + selector);
+    selected.click();
     assert($(screen).classList.contains('show'));
+    assert.deepEqual(selectedSummary(), [selected]);
+    if (selector.includes('soon')) {
+      $('statusFilterBadge').querySelector('button').click();
+      assert.deepEqual(selectedSummary(), [$('totalCount').closest('button')]);
+    }
     favorites.click();
     assert($('homeScreen').classList.contains('show'));
+    assert.deepEqual(selectedSummary(), [favorites]);
   }
   openAdd();
+  assert.deepEqual(selectedSummary(), []);
   const heading = $('formHeading');
   assert.match(heading.previousElementSibling.textContent, /取消/);
   heading.previousElementSibling.click();
