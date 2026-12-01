@@ -36,9 +36,9 @@
     $('receiptReview').setAttribute('aria-busy', String(value));
   }
 
-  function optionList(values, selected, emptyLabel) {
+  function optionList(values, selected, emptyLabel, label = value => value) {
     const empty = emptyLabel ? `<option value="">${emptyLabel}</option>` : '';
-    return empty + values.map(value => `<option value="${safe(value)}" ${value === selected ? 'selected' : ''}>${safe(value)}</option>`).join('');
+    return empty + values.map(value => `<option value="${safe(value)}" ${value === selected ? 'selected' : ''}>${safe(label(value))}</option>`).join('');
   }
 
   function addRow(row = {}) {
@@ -58,7 +58,7 @@
         <summary>庫存設定</summary>
         <div class="grid2">
           <div class="field"><label>分類<select data-field="category">${optionList(app.categories(), row.category || '其他')}</select></label></div>
-          <div class="field"><label>收納位置<select data-field="location">${optionList(app.locations(), row.location || '', '未設定位置')}</select></label></div>
+          <div class="field"><label>收納位置<select data-field="location">${optionList(app.locations(), row.location || '', '未設定位置', app.locationLabel)}</select></label></div>
           <div class="field"><label>到期日<input data-field="expiry" type="date" value="${safe(row.expiry || '')}"></label></div>
           <div class="field"><label>補貨門檻<input data-field="target" type="number" min="0" step="1" value="${safe(row.target ?? 2)}"></label></div>
         </div>

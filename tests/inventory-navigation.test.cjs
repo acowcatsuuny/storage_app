@@ -78,3 +78,72 @@ test('上方重要物品可從庫存、補貨及到期畫面返回，取消在�
   heading.previousElementSibling.click();
   assert($('inventoryScreen').classList.contains('show'));
 });
+
+test('櫃子沿用收納位置，移動物品與改名可保存，新增時帶入當前位置', t => {
+  const { window, document, $ } = setup(t);
+  document.querySelector('[data-nav="inventory"]').click();
+  $('locationFilter').value = '冰箱';
+  $('locationFilter').dispatchEvent(new window.Event('change'));
+  $('inventoryViewToggle').click();
+  assert.equal($('inventoryItems').hidden, true);
+  assert.equal($('cabinetPanel').hidden, false);
+  assert.equal($('cabinetTitle').textContent, '冰箱');
+  assert.equal($('cabinetBody').dataset.style, 'fridge');
+  assert.equal($('cabinetBody').querySelector('[data-shelf] [data-cabinet-item]').dataset.cabinetItem, 'a');
+
+  $('cabinetSettings').click();
+  $('cabinetName').value = '廚房冰箱';
+  $('cabinetStyle').value = 'wood';
+  $('modalActions').lastElementChild.click();
+  assert.equal($('cabinetTitle').textContent, '廚房冰箱');
+  assert.equal($('cabinetBody').dataset.style, 'wood');
+  const settings = JSON.parse(window.localStorage.getItem('daily_pantry_cabinet_settings_v1'));
+  assert.deepEqual(settings, [['冰箱', { name: '廚房冰箱', style: 'wood' }]]);
+  let move = $('cabinetBody').querySelector('[data-move-item]');
+  move.click();
+  $('moveCabinetLocation').value = '廚房';
+  $('moveCabinetShelf').value = '2';
+  $('modalActions').lastElementChild.click();
+
+  const records = JSON.parse(window.localStorage.getItem('daily_pantry_wireframe_v1'));
+  const item = records.find(item => item.id === 'a');
+  assert.equal(item.location, '廚房');
+  assert.equal(item.cabinetShelf, 2);
+  assert.equal(item.qty, 9);
+  assert.equal($('cabinetTitle').textContent, '廚房');
+  assert.equal($('cabinetBody').querySelector('[data-shelf="2"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  $('inventoryScreen').querySelector('[data-view="add"]').click();
+  assert.equal($('itemLocation').value, '廚房');
+  assert.match(Array.from($('itemLocation').options).find(o => o.value === '冰箱').textContent, /廚房冰箱/);
+});
+
+test('櫃子支援指標拖曳換層，也可從相鄰櫃子箭頭切換', t => {
+  const { window, document, $ } = setup(t);
+  document.querySelector('[data-nav="inventory"]').click();
+  $('locationFilter').value = '冰箱';
+  $('locationFilter').dispatchEvent(new window.Event('change'));
+  $('inventoryViewToggle').click();
+  function dragTo(target) {
+    const handle = $('cabinetBody').querySelector('[data-move-item]');
+    document.elementFromPoint = () => target;
+    for (const [type, x] of [['pointerdown', 0], ['pointermove', 20], ['pointerup', 20]]) {
+      const event = new window.MouseEvent(type, { bubbles: true, button: 0, clientX: x });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      handle.dispatchEvent(event);
+    }
+  }
+  dragTo($('cabinetBody').querySelector('[data-shelf="1"]'));
+  const data = JSON.parse(window.localStorage.getItem('daily_pantry_wireframe_v1'));
+  assert.equal(data.find(item => item.id === 'a').cabinetShelf, 1);
+  $('cabinetNext').click();
+  assert.equal($('cabinetTitle').textContent, '冷凍庫');
+  $('cabinetPrevious').click();
+  assert.equal($('cabinetTitle').textContent, '冰箱');
+  assert.equal($('cabinetBody').querySelector('[data-shelf="1"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  dragTo($('cabinetNext'));
+  assert.equal($('cabinetTitle').textContent, '冷凍庫');
+  assert.equal($('cabinetBody').querySelector('[data-shelf="0"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  $('inventoryViewToggle').click();
+  assert.equal($('locationFilter').value, '冷凍庫');
+  assert.match($('inventoryItems').textContent, /牛奶/);
+});
