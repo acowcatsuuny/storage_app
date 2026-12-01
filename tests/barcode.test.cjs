@@ -84,3 +84,63 @@ test('查無公開商品時保留條碼，接著可自行登記', async t => {
   assert.equal($('itemBarcode').value, '12345678');
   assert.equal($('lookupBarcode').disabled, false);
 });
+
+test('手機沒有內建條碼辨識時，仍可從相機畫面解出 EAN-13 並自動查商品', async t => {
+  const { w, $ } = setup(t, [{ id: 'a', name: '測試商品', category: '食品飲料', qty: 1, target: 2, barcode: '3017620422003' }]);
+  Object.defineProperty(w, 'isSecureContext', { value: true });
+  let stopped = false;
+  Object.defineProperty(w.navigator, 'mediaDevices', {
+    value: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stopped = true; } }] }) }
+  });
+  w.HTMLMediaElement.prototype.play = async () => {};
+  Object.defineProperty(w.HTMLVideoElement.prototype, 'videoWidth', { value: 460 });
+  Object.defineProperty(w.HTMLVideoElement.prototype, 'videoHeight', { value: 180 });
+
+  // EAN-13 3017620422003，兩側各保留十個白色模組。
+  const modules = '0000000000101000110100110010010001000010100110110001101010101011100110110011011001110010111001010000101010000000000';
+  const pixels = new w.Uint8ClampedArray(460 * 180 * 4).fill(255);
+  for (let y = 20; y < 160; y++) {
+    for (let x = 0; x < 460; x++) {
+      if (modules[Math.floor(x / 4)] === '1') pixels.fill(0, (y * 460 + x) * 4, (y * 460 + x) * 4 + 3);
+    }
+  }
+  let drawn = false;
+  w.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() { drawn = true; },
+    getImageData() { return { data: pixels }; }
+  });
+  const append = w.document.head.append.bind(w.document.head);
+  w.document.head.append = node => {
+    append(node);
+    if (node.tagName === 'SCRIPT') {
+      assert.match(node.src, /assets\/vendor\/zxing-library-0\.22\.0\.min\.js/);
+      w.eval(read('assets/vendor/zxing-library-0.22.0.min.js'));
+      node.onload();
+    }
+  };
+
+  $('scanBarcode').click();
+  await flush();
+  assert.equal(drawn, true, '沒有內建辨識時應讀取相機畫面');
+  assert.equal(stopped, true);
+  assert.equal($('itemBarcode').value, '3017620422003');
+  assert.match($('barcodeResult').textContent, /測試商品/);
+});
+
+test('相機權限尚未回應時關閉掃描，延遲取得的相機串流也會停止', async t => {
+  const { w, $ } = setup(t);
+  Object.defineProperty(w, 'isSecureContext', { value: true });
+  let grant;
+  let stopped = false;
+  Object.defineProperty(w.navigator, 'mediaDevices', {
+    value: { getUserMedia: () => new Promise(resolve => { grant = resolve; }) }
+  });
+  $('scanBarcode').click();
+  assert.equal($('modalTitle').textContent, '掃描商品條碼');
+  $('modalActions').querySelector('button').click();
+  grant({ getTracks: () => [{ stop() { stopped = true; } }] });
+  await flush();
+  assert.equal(stopped, true);
+  assert.equal($('modalShade').classList.contains('hidden'), true);
+  assert.equal($('itemBarcode').value, '');
+});

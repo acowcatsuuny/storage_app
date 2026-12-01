@@ -335,34 +335,25 @@ async function scan() {
     ]);
     return;
   }
-  if (!('BarcodeDetector' in window)) {
-    dialog('瀏覽器不支援條碼辨識', '<p>你可以手動輸入商品條碼，再點「查商品」。</p>', [
-      { label: '知道了', className: 'solid', onClick: closeDialog }
-    ]);
-    return;
-  }
   const current = { stream: null, stop: false };
   scanState = current;
   dialog('掃描商品條碼', '<video id="camVideo" class="cam" autoplay muted playsinline></video><p class="hint">將商品條碼置中，或關閉相機後手動查詢。</p>', [
     { label: '關閉相機', className: 'solid', onClick: closeDialog }
   ]);
   try {
-    const supported = await BarcodeDetector.getSupportedFormats();
-    const formats = ['ean_13', 'ean_8', 'upc_a', 'code_128'].filter(format => supported.includes(format));
-    if (current.stop) return;
-    if (!formats.length) throw Error('此瀏覽器未支援常見商品條碼格式');
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
     if (current.stop) { stream.getTracks().forEach(track => track.stop()); return; }
     current.stream = stream;
     const video = $('camVideo');
     video.srcObject = stream;
     await video.play();
-    const detector = new BarcodeDetector({ formats });
+    if (current.stop) return;
+    const readBarcode = await BarcodeLookup.createFrameReader();
     for (let attempts = 0; attempts < 160 && !current.stop; attempts++) {
-      const [result] = await detector.detect(video);
+      const code = await readBarcode(video);
       if (current.stop) return;
-      if (result?.rawValue) {
-        $('itemBarcode').value = result.rawValue;
+      if (code) {
+        $('itemBarcode').value = code;
         closeDialog();
         BarcodeLookup.lookup();
         return;
@@ -376,7 +367,12 @@ async function scan() {
   } catch (error) {
     if (current.stop) return;
     closeDialog();
-    dialog('掃描失敗', `<p>${safe(error.message)}。可手動輸入條碼後查商品。</p>`, [
+    const message = {
+      NotAllowedError: '請在瀏覽器允許相機權限後再試',
+      NotFoundError: '找不到可用的相機',
+      NotReadableError: '相機暫時無法使用，請關閉其他正在使用相機的 App 後再試'
+    }[error.name] || (error.name === 'Error' ? error.message : '暫時無法辨識條碼');
+    dialog('掃描失敗', `<p>${safe(message)}。可手動輸入條碼後查商品。</p>`, [
       { label: '知道了', className: 'solid', onClick: closeDialog }
     ]);
   }

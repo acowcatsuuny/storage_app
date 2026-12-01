@@ -125,6 +125,94 @@
     }
   }
 
+  let decoderDownload;
+
+  function loadDecoder() {
+    if (root.ZXing) return Promise.resolve(root.ZXing);
+    if (!decoderDownload) decoderDownload = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      const version = document.documentElement.dataset.appVersion;
+      script.src = 'assets/vendor/zxing-library-0.22.0.min.js?v=' + encodeURIComponent(version);
+      const fail = () => {
+        clearTimeout(timeout);
+        script.remove();
+        reject(Error('無法載入條碼辨識元件，請確認網路後再試'));
+      };
+      const timeout = setTimeout(fail, 8000);
+      script.onload = () => {
+        if (!root.ZXing) { fail(); return; }
+        clearTimeout(timeout);
+        resolve(root.ZXing);
+      };
+      script.onerror = fail;
+      document.head.append(script);
+    }).catch(error => {
+      decoderDownload = null;
+      throw error;
+    });
+    return decoderDownload;
+  }
+
+  async function softwareReader() {
+    const zxing = await loadDecoder();
+    const reader = new zxing.MultiFormatReader();
+    const formats = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128'];
+    reader.setHints(new Map([[zxing.DecodeHintType.POSSIBLE_FORMATS, formats.map(format => zxing.BarcodeFormat[format])]]));
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw Error('無法讀取相機畫面');
+
+    return video => {
+      const { videoWidth, videoHeight } = video;
+      if (!videoWidth || !videoHeight) return '';
+      const scale = Math.min(1, 960 / Math.max(videoWidth, videoHeight));
+      const width = Math.max(1, Math.round(videoWidth * scale));
+      const height = Math.max(1, Math.round(videoHeight * scale));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      context.drawImage(video, 0, 0, width, height);
+      const source = new zxing.HTMLCanvasElementLuminanceSource(canvas);
+      const bitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(source));
+      try {
+        return reader.decodeWithState(bitmap).getText();
+      } catch (error) {
+        if (error instanceof zxing.NotFoundException || error instanceof zxing.FormatException ||
+            error instanceof zxing.ChecksumException) return '';
+        throw error;
+      }
+    };
+  }
+
+  async function createFrameReader() {
+    if (root.BarcodeDetector) {
+      let detector;
+      try {
+        const supported = await root.BarcodeDetector.getSupportedFormats();
+        const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'].filter(format => supported.includes(format));
+        if (formats.includes('ean_13')) detector = new root.BarcodeDetector({ formats });
+      } catch {
+        // 部分瀏覽器有此介面，但裝置無法初始化原生辨識。
+      }
+      if (detector) {
+        let fallback;
+        return async video => {
+          if (!fallback) {
+            try {
+              const [result] = await detector.detect(video);
+              return result?.rawValue || '';
+            } catch {
+              fallback = await softwareReader();
+            }
+          }
+          return fallback(video);
+        };
+      }
+    }
+    return softwareReader();
+  }
+
   function init(callbacks) {
     app = callbacks;
     $('lookupBarcode').addEventListener('click', lookup);
@@ -141,7 +229,7 @@
   }
 
   root.BarcodeLookup = {
-    init, lookup, reset, cancel, sourceHTML,
+    init, lookup, reset, cancel, sourceHTML, createFrameReader,
     restoreSource(value) { selectedSource = source(value); },
     selectedSource() { return selectedSource && sameCode(selectedSource.code, clean($('itemBarcode').value)) ? selectedSource : null; }
   };

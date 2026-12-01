@@ -10,3 +10,5 @@
 照片由瀏覽器內的 Web Worker 處理，應用程式不會將照片傳送到 OCR 伺服器。首次辨識需連網下載上述執行元件及語言資料。
 
 商品條碼查詢使用 [Open Food Facts 系列公開 API](https://openfoodfacts.github.io/documentation/docs/Product-Opener/api/tutorials/scanning-cosmetics-pet-food-and-other-products/)。查詢結果與保存後的物品資訊提供商品來源連結。資料庫採 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)，個別內容採 [Database Contents License](https://opendatacommons.org/licenses/dbcl/1-0/)。
+
+手機商品條碼的備用辨識使用 [ZXing JS 0.22.0](https://github.com/zxing-js/library/releases/tag/v0.22.0)（Apache-2.0）。授權全文位於 assets/vendor/ZXING-LICENSE.txt，瀏覽器程式內含 [ts-custom-error](https://github.com/adriengibrat/ts-custom-error)（MIT），授權全文位於 assets/vendor/TS-CUSTOM-ERROR-LICENSE.txt。相機畫面在裝置上處理。
