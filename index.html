@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.15.2">
+<html lang="zh-Hant" data-app-version="v1.16.0">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -46,9 +46,10 @@
       </div>
       <div id="receiptRows"></div>
     </fieldset>
+    <button id="receiptSaveAttachment" type="button" class="action line btn-wide">只儲存發票附件</button>
     <button id="receiptImport" type="button" class="action solid btn-wide">確認加入勾選項目並保存照片</button>
   </div>
-  <h3 class="receipt-archive-heading">已匯入的發票</h3>
+  <h3 class="receipt-archive-heading">已儲存的發票附件</h3>
   <div id="receiptArchive"></div>
 </section>
 <section class="screen" id="backupScreen"><div class="section-heading"><h2>資料備份</h2><button class="action" data-view="home">回首頁</button></div><div class="banner green">庫存與發票照片存在此瀏覽器；匯出備份會包含已保存的發票照片。</div><div class="stack"><button class="action solid" id="exportData">匯出備份</button><button class="action" id="importButton">匯入備份</button></div><input id="importFile" type="file" accept=".json,application/json" class="hidden"><div class="notice">本 MVP 沒有使用者帳號或雲端同步，換手機後請使用備份功能轉移資料。</div></section>

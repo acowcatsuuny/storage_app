@@ -42,12 +42,14 @@ function persistReceiptState(nextStock, nextReceipts, additionalEntries = []) {
   if (localStorage.getItem(KEY) !== stockBaseline || localStorage.getItem(RECEIPT_KEY) !== receiptBaseline) {
     throw Error('另一個頁面已更新資料，請先重新整理再操作');
   }
-  const stockJSON = JSON.stringify(nextStock);
+  const stockJSON = nextStock === stock ? stockBaseline : JSON.stringify(nextStock);
   const receiptJSON = JSON.stringify(nextReceipts);
   try {
-    ReceiptCore.writeStorage(localStorage, [[RECEIPT_KEY, receiptJSON], [KEY, stockJSON], ...additionalEntries]);
+    const entries = [[RECEIPT_KEY, receiptJSON]];
+    if (nextStock !== stock) entries.push([KEY, stockJSON]);
+    ReceiptCore.writeStorage(localStorage, [...entries, ...additionalEntries]);
   } catch {
-    throw Error('儲存失敗，已保留本次明細。請先匯出備份並確認儲存空間，再重試');
+    throw Error('儲存失敗，已保留本次資料。請先匯出備份並確認儲存空間，再重試');
   }
   stock = nextStock;
   receipts = nextReceipts;
@@ -55,16 +57,26 @@ function persistReceiptState(nextStock, nextReceipts, additionalEntries = []) {
   receiptBaseline = receiptJSON;
 }
 
-function importReceiptBatch(rows, receipt) {
+function receiptsWithAttachment(receipt) {
   if (receiptLoadFailed) throw Error('已保存的發票資料無法讀取，請先匯出備份並還原有效備份');
-  const checkedReceipt = ReceiptCore.validateReceipts([receipt])[0];
+  const checked = ReceiptCore.validateReceipts([receipt])[0];
+  return receipts.some(entry => entry.id === checked.id) ? receipts : [...receipts, checked];
+}
+
+function saveReceiptAttachment(receipt) {
+  persistReceiptState(stock, receiptsWithAttachment(receipt));
+}
+
+function importReceiptBatch(rows, receipt) {
+  const nextReceipts = receiptsWithAttachment(receipt);
+  const importedAt = Date.now();
   const checkedRows = ReceiptCore.validateRows(rows.map(row => ({ ...row, selected: true })));
   const items = checkedRows.map(row => ({
     ...row, id: 'i' + crypto.randomUUID(), emoji: defaultEmoji(row.category, row.name),
-    barcode: '', url: '', favorite: true, photo: '', receiptId: checkedReceipt.id,
-    history: [{ type: 'restock', at: receipt.createdAt, quantity: row.qty, before: 0, after: row.qty }]
+    barcode: '', url: '', favorite: true, photo: '', receiptId: receipt.id,
+    history: [{ type: 'restock', at: importedAt, quantity: row.qty, before: 0, after: row.qty }]
   }));
-  persistReceiptState([...items, ...stock], [...receipts, checkedReceipt]);
+  persistReceiptState([...items, ...stock], nextReceipts);
   render();
 }
 
@@ -460,7 +472,7 @@ BarcodeLookup.init({
 });
 ReceiptFeature.init({
   categories: allCategories, locations: allLocations, receipts: () => receipts,
-  importBatch: importReceiptBatch, dialog, closeDialog, notify
+  importBatch: importReceiptBatch, saveAttachment: saveReceiptAttachment, dialog, closeDialog, notify
 });
 render();
 })();

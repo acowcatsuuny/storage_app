@@ -174,3 +174,32 @@ test('另頁更新庫存時停止匯入，保留草稿供使用者處理', async
   assert.equal($('receiptRows').children.length, 2);
   dom.window.close();
 });
+
+test('辨識後可只存附件，稍後匯入共用同一張照片，備份也含附件', async t => {
+  const { w, $, dom, read, stored } = setup();
+  t.after(() => dom.window.close());
+  await read();
+  const save = $('receiptSaveAttachment');
+  assert.ok(save, '發票頁應提供只儲存附件的操作');
+  save.click();
+  assert.equal(stored().length, 1);
+  const [attachment] = JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'));
+  assert.equal(attachment.image, image);
+  assert.equal(save.disabled, true);
+  assert.equal($('receiptRows').children.length, 2);
+  $('receiptArchive').querySelector('button').click();
+  assert.equal($('modalBody').querySelector('img').getAttribute('src'), image);
+  $('modalActions').querySelector('button').click();
+
+  let exported;
+  w.Blob = class { constructor(parts) { exported = parts.join(''); } };
+  w.HTMLAnchorElement.prototype.click = () => {};
+  $('exportData').click();
+  assert.deepEqual(JSON.parse(exported).receipts, [attachment]);
+
+  $('receiptRows').querySelector('[data-field="selected"]').checked = true;
+  $('receiptImport').click();
+  assert.equal(stored().length, 2);
+  assert.equal(stored()[0].receiptId, attachment.id);
+  assert.deepEqual(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1')), [attachment]);
+});

@@ -13,6 +13,17 @@
     $('receiptMessage').classList.toggle('receipt-error', error);
   }
 
+  function attachmentSaved() {
+    return !!draft && app.receipts().some(receipt => receipt.id === draft.id);
+  }
+
+  function updateAttachmentButton() {
+    const saved = attachmentSaved();
+    const button = $('receiptSaveAttachment');
+    button.disabled = busy || !draft || saved;
+    button.textContent = saved ? '發票附件已儲存' : '只儲存發票附件';
+  }
+
   function setBusy(value) {
     busy = value;
     $('receiptFields').disabled = value;
@@ -20,6 +31,7 @@
     $('recognizeReceipt').disabled = value || !draft;
     $('discardReceipt').disabled = !draft && !value;
     $('receiptImport').disabled = value || !draft;
+    updateAttachmentButton();
     $('receiptProgress').classList.toggle('hidden', !value);
     $('receiptReview').setAttribute('aria-busy', String(value));
   }
@@ -93,7 +105,7 @@
     try {
       const image = await imageData(file);
       if (current.cancelled) return;
-      draft = { image, name: file.name.slice(0, 100) };
+      draft = { image, name: file.name.slice(0, 100), id: 'r' + crypto.randomUUID(), createdAt: Date.now() };
       $('receiptPreview').src = image;
       $('receiptReview').classList.remove('hidden');
       $('receiptRows').replaceChildren();
@@ -135,7 +147,7 @@
       const rows = ReceiptCore.parseText(text);
       $('receiptRows').replaceChildren();
       rows.forEach(addRow);
-      message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到可辨識的商品明細。可修正原始文字或手動新增明細。');
+      message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到可辨識的商品明細。可手動新增明細，或只儲存發票附件。');
     } catch {
       if (!current.cancelled) message('辨識未完成。請確認網路，或手動新增明細後匯入。', true);
     } finally {
@@ -156,6 +168,7 @@
   }
 
   function discard() {
+    const saved = attachmentSaved();
     if (job) { job.cancelled = true; job.cancel?.(); }
     job = null;
     draft = null;
@@ -165,15 +178,25 @@
     $('receiptRawText').value = '';
     $('receiptFile').value = '';
     setBusy(false);
-    message('已放棄這次匯入，可重新選取發票。');
+    message(saved ? '已結束這次匯入，發票附件仍可在下方查看。' : '已放棄這次匯入，可重新選取發票。');
+  }
+
+  function saveAttachment() {
+    if (busy || !draft || attachmentSaved()) return;
+    try {
+      app.saveAttachment(draft);
+      refresh();
+      message('發票附件已儲存，可在下方查看，也可以繼續匯入勾選的明細。');
+    } catch (error) {
+      message(error.message || '無法儲存發票附件，請稍後重試', true);
+    }
   }
 
   function importSelected() {
     if (busy || !draft) return;
     try {
       const rows = ReceiptCore.validateRows(readRows());
-      const receipt = { ...draft, id: 'r' + crypto.randomUUID(), createdAt: Date.now() };
-      app.importBatch(rows, receipt);
+      app.importBatch(rows, draft);
       discard();
       refresh();
       message(`已保存發票，並新增 ${rows.length} 項庫存。`);
@@ -185,9 +208,10 @@
 
   function refresh() {
     const records = app.receipts();
+    updateAttachmentButton();
     $('receiptArchive').innerHTML = records.length ? records.slice().reverse().map(receipt =>
       `<button class="action line receipt-archive-row" type="button" data-receipt-id="${safe(receipt.id)}">${safe(receipt.name)}<span class="tiny">${new Date(receipt.createdAt).toLocaleDateString('zh-TW')}</span></button>`
-    ).join('') : '<p class="tiny">尚無已匯入的發票。</p>';
+    ).join('') : '<p class="tiny">尚無已儲存的發票附件。</p>';
   }
 
   function view(id) {
@@ -215,6 +239,7 @@
       }
       parseEditedText();
     });
+    $('receiptSaveAttachment').addEventListener('click', saveAttachment);
     $('receiptImport').addEventListener('click', importSelected);
     $('receiptArchive').addEventListener('click', event => {
       const button = event.target.closest('[data-receipt-id]');
