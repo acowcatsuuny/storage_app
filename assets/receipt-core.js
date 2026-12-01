@@ -139,6 +139,7 @@
 
   function parseText(text) {
     const candidates = [];
+    const itemSectionEnd = /^(?:共\s*\d+\s*[項件]\s*小計|合計|總計|總金額|發票金額|TOTAL)\s*[:：]?\s*(?:(?:NT)?\$\s*)?\d+(?:\.\d{1,2})?\s*(?:元)?$/i;
     const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
     const lines = String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
       original.normalize('NFKC').trim()
@@ -150,6 +151,7 @@
     const pairedReceipt = lines.filter(unitDetail).length >= 2;
     let pendingName = '';
     for (const [index, line] of lines.entries()) {
+      if (candidates.length && itemSectionEnd.test(line)) break;
       if (!line || metadata.test(line) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line) || /印花|全店積分|福利點|本次點數/.test(line)) {
         pendingName = '';
         continue;

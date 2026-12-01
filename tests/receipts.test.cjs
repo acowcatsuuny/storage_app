@@ -69,7 +69,7 @@ test('辨識分行的商品明細，略過支付資訊，無法確認的欄位�
 test('全聯明細可讀含 TX 的商品並略過全支付及印花', () => {
   const lines = [
     '+33 義美全脂鮮乳 167', '*97 NONIO亮白漱口 139[TX', '+35 NONIO牙膏-亮白 99TX',
-    '&35 全菲仕樂印花張', '$0 *2 0TX', '共3項 小 計: 405', '全支付 405', '福利卡卡號 XXXX'
+    '&35 全菲仕樂印花張', '$0 *2 0TX', '共3項 小 計: 405', '[PRES 5', 'we 計: 405', '全支付 405', '福利卡卡號 XXXX'
   ];
   assert.deepEqual(core.parseText(lines.join('\n')), [
     { name: '義美全脂鮮乳', qty: 1, price: 167, selected: false },
