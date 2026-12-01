@@ -9,16 +9,89 @@
       /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image);
   }
 
+  function parseProductCodeLine(line, pendingName) {
+    const codeLine = line.match(/^\d{5,12}\s+(.+)$/);
+    if (!codeLine) return null;
+    const details = codeLine[1];
+    const quantityMatch = details.match(/^(?:(\d+|[Il])\s*[x×*]|[x×*]\s*(\d+)\s+)\s*(?=\d|$)/i);
+    const taxMark = /\d\s*T$/i.test(details);
+    if (!quantityMatch && !(pendingName && /\s+\d+(?:\.\d{1,2})?\s*T$/i.test(details))) return null;
+    let name = pendingName;
+    if (!/[\u3400-\u9fff]/.test(name)) {
+      const words = name.match(/[\p{L}\d]+/gu) || [];
+      // 避免把切成多個短片段的 OCR 雜訊當作商品名稱。
+      if (words.join('').length < 3 || (words.length >= 4 && words.every(word => word.length <= 3))) name = '';
+    }
+
+    const quantityText = quantityMatch && (quantityMatch[1] || quantityMatch[2]);
+    const quantity = Number(quantityText?.replace(/^[Il]$/i, '1')) || '';
+    const amounts = quantityMatch && details.slice(quantityMatch[0].length).replace(/\s*T$/i, '')
+      .trim().match(/^(\d+(?:\.\d{1,2})?)(?:\s+(\d+(?:\.\d{1,2})?))?$/);
+    let price = '';
+    if (quantity && amounts) {
+      const first = Number(amounts[1]);
+      if (amounts[2] !== undefined && Math.round(first * quantity * 100) === Math.round(Number(amounts[2]) * 100)) price = first;
+      if (amounts[2] === undefined && quantity === 1 && taxMark) price = first;
+    }
+    return { name, qty: Number.isSafeInteger(quantity) && quantity > 0 ? quantity : '', price, selected: false };
+  }
+
+  function enhanceReceiptPixels(pixels, width, height) {
+    const stride = width + 1;
+    const sums = new Uint32Array(stride * (height + 1));
+    const gray = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      let rowSum = 0;
+      for (let x = 0; x < width; x++) {
+        const index = y * width + x;
+        const pixel = index * 4;
+        gray[index] = (77 * pixels[pixel] + 150 * pixels[pixel + 1] + 29 * pixels[pixel + 2]) >> 8;
+        rowSum += gray[index];
+        sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + rowSum;
+      }
+    }
+    // 每個像素以附近的紙張亮度為基準，降低陰影對文字的影響。
+    const radius = Math.max(12, Math.min(50, Math.round(width * 0.034)));
+    for (let y = 0; y < height; y++) {
+      const top = Math.max(0, y - radius);
+      const bottom = Math.min(height, y + radius + 1);
+      for (let x = 0; x < width; x++) {
+        const left = Math.max(0, x - radius);
+        const right = Math.min(width, x + radius + 1);
+        const sum = sums[bottom * stride + right] - sums[bottom * stride + left] -
+          sums[top * stride + right] + sums[top * stride + left];
+        const background = sum / ((bottom - top) * (right - left));
+        const pixel = (y * width + x) * 4;
+        const value = Math.max(0, Math.min(255, 245 + (gray[y * width + x] - background) * 3));
+        pixels[pixel] = pixels[pixel + 1] = pixels[pixel + 2] = value;
+      }
+    }
+  }
+
   function parseText(text) {
     const candidates = [];
-    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|信用卡|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
-    let pendingName = '';
-    for (const original of String(text).slice(0, 30_000).split(/\r?\n/)) {
-      const line = original.normalize('NFKC').trim()
+    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
+    const lines = String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
+      original.normalize('NFKC').trim()
         .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '')
-        .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '');
+        .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, ''));
+    // 有多筆明確的商品編號與數量時，單獨出現的數字不算商品。
+    const codedReceipt = lines.filter(line => parseProductCodeLine(line, '')).length >= 2;
+    let pendingName = '';
+    for (const line of lines) {
       if (!line || metadata.test(line) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line)) {
         pendingName = '';
+        continue;
+      }
+      const product = parseProductCodeLine(line, pendingName);
+      if (product) {
+        candidates.push(product);
+        pendingName = '';
+        if (candidates.length === MAX_ROWS) break;
+        continue;
+      }
+      if (codedReceipt) {
+        pendingName = /[\p{L}]/u.test(line) && !/\d{5,}/.test(line) ? line.slice(0, 80) : '';
         continue;
       }
       // 接受「品名 數量 單價 合計」、「品名 x數量 合計」和「品名 合計」。
@@ -94,7 +167,7 @@
     }
   }
 
-  const api = { parseText, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
+  const api = { parseText, enhanceReceiptPixels, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReceiptCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

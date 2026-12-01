@@ -46,16 +46,23 @@
     if (count >= ReceiptCore.MAX_ROWS) return message('每次最多處理 100 項明細', true);
     const card = document.createElement('div');
     card.className = 'receipt-row';
+    const needsReview = row.selected === false && (!row.name || row.qty === '' || row.price === '');
     card.innerHTML = `<label class="receipt-select"><input type="checkbox" data-field="selected" ${row.selected ? 'checked' : ''}>加入這項物品</label>
+      ${needsReview ? '<p class="tiny">部分欄位未讀清楚，請對照照片補填。</p>' : ''}
       <div class="field"><label>品名<input data-field="name" maxlength="80" value="${safe(row.name)}" autocomplete="off"></label></div>
       <div class="grid2">
         <div class="field"><label>數量<input data-field="qty" type="number" min="1" step="1" value="${safe(row.qty ?? 1)}"></label></div>
-        <div class="field"><label>單價（新台幣）<input data-field="price" type="number" min="0" step="0.01" placeholder="選填" value="${safe(row.price ?? '')}"></label></div>
-        <div class="field"><label>分類<select data-field="category">${optionList(app.categories(), row.category || '其他')}</select></label></div>
-        <div class="field"><label>收納位置<select data-field="location">${optionList(app.locations(), row.location || '', '未設定位置')}</select></label></div>
-        <div class="field"><label>到期日<input data-field="expiry" type="date" value="${safe(row.expiry || '')}"></label></div>
-        <div class="field"><label>補貨門檻<input data-field="target" type="number" min="0" step="1" value="${safe(row.target ?? 2)}"></label></div>
-      </div>`;
+        <div class="field"><label>單價（新台幣）<input data-field="price" type="number" min="0" step="0.01" placeholder="${needsReview ? '請核對金額' : '選填'}" value="${safe(row.price ?? '')}"></label></div>
+      </div>
+      <details>
+        <summary>庫存設定</summary>
+        <div class="grid2">
+          <div class="field"><label>分類<select data-field="category">${optionList(app.categories(), row.category || '其他')}</select></label></div>
+          <div class="field"><label>收納位置<select data-field="location">${optionList(app.locations(), row.location || '', '未設定位置')}</select></label></div>
+          <div class="field"><label>到期日<input data-field="expiry" type="date" value="${safe(row.expiry || '')}"></label></div>
+          <div class="field"><label>補貨門檻<input data-field="target" type="number" min="0" step="1" value="${safe(row.target ?? 2)}"></label></div>
+        </div>
+      </details>`;
     $('receiptRows').append(card);
   }
 

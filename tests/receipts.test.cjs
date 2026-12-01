@@ -47,3 +47,21 @@ test('支援幣別與小數單價，限制過多候選明細', () => {
   assert.deepEqual(rows.map(row => row.price), [50, 35.5]);
   assert.equal(core.parseText(Array(110).fill('牛奶 50').join('\n')).length, 100);
 });
+
+test('辨識分行的商品明細，略過支付資訊，無法確認的欄位保持空白', () => {
+  const text = [
+    'STORE LOGO', '店名 5001', '新竹市東區 300', '會員', '海鮮捲', '180446 1x 99 1',
+    '豬肉熱狗&汽水', '133616 1x 50 50 T',
+    'Jk REA EA SH', '200703 i Ta 120 T',
+    'SL IW WE PY TI', '599822 Ix 198 198 T',
+    '總金額 (T) 476', '聯名卡 476', '卡號 0000', '卡倒: 0000', '找堆 0'
+  ].join('\n');
+  const rows = core.parseText(text);
+  assert.deepEqual(rows.map(({ name, qty, price }) => ({ name, qty, price })), [
+    { name: '海鮮捲', qty: 1, price: '' },
+    { name: '豬肉熱狗&汽水', qty: 1, price: 50 },
+    { name: '', qty: '', price: '' },
+    { name: '', qty: 1, price: 198 },
+  ]);
+  assert(rows.every(item => !item.selected));
+});

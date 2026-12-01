@@ -47,6 +47,9 @@ test('正常入口選圖與辨識，修正、勾選後匯入，照片只保存�
   await read();
   const cards = $('receiptRows').children;
   assert.equal(cards.length, 2);
+  assert.equal(cards[0].querySelector('[data-field="name"]').closest('details'), null);
+  assert.equal(cards[0].querySelector('[data-field="category"]').closest('details').open, false);
+  assert.equal($('receiptRawText').closest('details').open, false);
   assert.equal(stored().length, 1);
   $('receiptImport').click();
   assert.match($('receiptMessage').textContent, /勾選/);

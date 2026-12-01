@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.16.0">
+<html lang="zh-Hant" data-app-version="v1.16.1">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -34,17 +34,17 @@
     <img id="receiptPreview" class="receipt-preview" alt="待匯入的發票照片">
     <button id="recognizeReceipt" type="button" class="action solid btn-wide">開始辨識／重新辨識</button>
     <fieldset id="receiptFields">
-      <details class="notice"><summary>查看／修正辨識文字</summary>
-        <label for="receiptRawText">原始辨識文字</label><textarea id="receiptRawText" rows="8" maxlength="30000"></textarea>
-        <button id="receiptParseText" type="button" class="action line btn-wide">依文字重新整理明細</button>
-      </details>
-      <p class="notice">請核對品名、數量與「單價」，再勾選要加入的項目。照片清晰度與發票格式會影響辨識結果。同名物品會各自建立新庫存，方便設定不同到期日。</p>
+      <p class="notice">請核對品名、數量和單價，再勾選要加入的物品。</p>
       <div class="stack receipt-tools">
         <button id="receiptSelectAll" type="button" class="action line">全選</button>
         <button id="receiptSelectNone" type="button" class="action line">取消全選</button>
         <button id="receiptAddRow" type="button" class="action line">新增明細</button>
       </div>
       <div id="receiptRows"></div>
+      <details class="notice"><summary>查看／修正辨識文字</summary>
+        <label for="receiptRawText">原始辨識文字</label><textarea id="receiptRawText" rows="8" maxlength="30000"></textarea>
+        <button id="receiptParseText" type="button" class="action line btn-wide">依文字重新整理明細</button>
+      </details>
     </fieldset>
     <button id="receiptSaveAttachment" type="button" class="action line btn-wide">只儲存發票附件</button>
     <button id="receiptImport" type="button" class="action solid btn-wide">確認加入勾選項目並保存照片</button>
