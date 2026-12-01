@@ -36,7 +36,50 @@
     return { name, qty: Number.isSafeInteger(quantity) && quantity > 0 ? quantity : '', price, selected: false };
   }
 
-  function enhanceReceiptPixels(pixels, width, height) {
+  function paperSpan(length, sampleStep, coverage) {
+    let start = -1;
+    let bestStart = 0;
+    let bestEnd = 0;
+    for (let position = 0; position <= length; position += sampleStep) {
+      if (position < length && coverage(position)) {
+        if (start < 0) start = position;
+      } else if (start >= 0) {
+        if (position - start > bestEnd - bestStart) [bestStart, bestEnd] = [start, position];
+        start = -1;
+      }
+    }
+    if (start >= 0 && length - start > bestEnd - bestStart) return [start, length];
+    return [bestStart, bestEnd];
+  }
+
+  function findReceiptRegion(pixels, width, height) {
+    const step = Math.max(1, Math.floor(Math.max(width, height) / 160));
+    const neutralPaper = (x, y) => {
+      const i = (y * width + x) * 4;
+      const red = pixels[i], green = pixels[i + 1], blue = pixels[i + 2];
+      return red + green + blue >= 522 && Math.max(red, green, blue) - Math.min(red, green, blue) <= 40;
+    };
+    const topSample = Math.floor(height * .15);
+    const bottomSample = Math.floor(height * .85);
+    const [left, right] = paperSpan(width, step, x => {
+      let hits = 0;
+      for (let y = topSample; y < bottomSample; y += step) if (neutralPaper(x, y)) hits++;
+      return hits * step / (bottomSample - topSample) >= .58;
+    });
+    const span = right - left;
+    if (span < width * .27 || span > width * .84 || left > width * .43 || right < width * .57) return null;
+
+    const [top, bottom] = paperSpan(height, step, y => {
+      let hits = 0;
+      for (let x = left; x < right; x += step) if (neutralPaper(x, y)) hits++;
+      return hits * step / span >= .53;
+    });
+    if (bottom - top < height * .48) return null;
+    const inset = Math.max(1, Math.round(span * .012));
+    return { x: left + inset, y: top, width: span - 2 * inset, height: bottom - top };
+  }
+
+  function enhanceReceiptPixels(pixels, width, height, reduceRed = false) {
     const stride = width + 1;
     const sums = new Uint32Array(stride * (height + 1));
     const gray = new Uint8Array(width * height);
@@ -45,7 +88,9 @@
       for (let x = 0; x < width; x++) {
         const index = y * width + x;
         const pixel = index * 4;
-        gray[index] = (77 * pixels[pixel] + 150 * pixels[pixel + 1] + 29 * pixels[pixel + 2]) >> 8;
+        const red = pixels[pixel], green = pixels[pixel + 1], blue = pixels[pixel + 2];
+        gray[index] = reduceRed && red >= 150 && red - green > 25 && red - blue > 15
+          ? red : (77 * red + 150 * green + 29 * blue) >> 8;
         rowSum += gray[index];
         sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + rowSum;
       }
@@ -68,18 +113,44 @@
     }
   }
 
+  function unitDetail(line) {
+    const match = line?.match(/^[^\p{L}\d$]{0,8}\$\s*(\d+(?:\.\d{1,2})?)\s*[x×*]\s*(\d+|[Il|\]])\s*$/iu);
+    if (!match) return null;
+    const qty = Number(match[2].replace(/^[Il|\]]$/i, '1'));
+    const price = Number(match[1]);
+    return Number.isSafeInteger(qty) && qty > 0 && Number.isFinite(price) ? { qty, price } : null;
+  }
+
+  function taxDetail(line, nextLine, pairedReceipt) {
+    const match = line.match(/^(.+?)(?:\s+|["“”'‘’：:]+)([\d][\dil]{0,9}(?:\.\d{1,2})?)\s*\[?T\s*(?:X|KX?)$/i);
+    if (!match) return null;
+    const name = match[1].replace(/^[^\p{L}\d]+/u, '').trim();
+    const total = Number(match[2].replace(/[il]/gi, '1'));
+    if (!/[\p{L}]/u.test(name)) return null;
+    const unit = unitDetail(nextLine);
+    const verified = unit && Math.round(unit.qty * unit.price * 100) === Math.round(total * 100);
+    return {
+      name: name.slice(0, 80),
+      qty: verified ? unit.qty : pairedReceipt || unit ? '' : 1,
+      price: verified ? unit.price : pairedReceipt || unit ? '' : total,
+      selected: false
+    };
+  }
+
   function parseText(text) {
     const candidates = [];
-    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
+    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
     const lines = String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
       original.normalize('NFKC').trim()
         .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '')
-        .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, ''));
+        .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
+        .replace(/^[*+&]\d{1,4}\s+(?=[\p{L}])/u, ''));
     // 有多筆明確的商品編號與數量時，單獨出現的數字不算商品。
     const codedReceipt = lines.filter(line => parseProductCodeLine(line, '')).length >= 2;
+    const pairedReceipt = lines.filter(unitDetail).length >= 2;
     let pendingName = '';
-    for (const line of lines) {
-      if (!line || metadata.test(line) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line)) {
+    for (const [index, line] of lines.entries()) {
+      if (!line || metadata.test(line) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line) || /印花|全店積分|福利點|本次點數/.test(line)) {
         pendingName = '';
         continue;
       }
@@ -90,6 +161,14 @@
         if (candidates.length === MAX_ROWS) break;
         continue;
       }
+      const taxed = taxDetail(line, lines[index + 1], pairedReceipt);
+      if (taxed) {
+        candidates.push(taxed);
+        pendingName = '';
+        if (candidates.length === MAX_ROWS) break;
+        continue;
+      }
+      if (pairedReceipt) continue;
       if (codedReceipt) {
         pendingName = /[\p{L}]/u.test(line) && !/\d{5,}/.test(line) ? line.slice(0, 80) : '';
         continue;
@@ -112,6 +191,14 @@
       if (candidates.length === MAX_ROWS) break;
     }
     return candidates;
+  }
+
+  function receiptTextScore(text) {
+    return parseText(text).reduce((score, item) => {
+      if (!item.name) return score;
+      if (item.qty !== '' && item.price !== '') return score + 3;
+      return score + 1;
+    }, 0);
   }
 
   function validateRows(rows) {
@@ -167,7 +254,7 @@
     }
   }
 
-  const api = { parseText, enhanceReceiptPixels, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
+  const api = { parseText, receiptTextScore, enhanceReceiptPixels, findReceiptRegion, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReceiptCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

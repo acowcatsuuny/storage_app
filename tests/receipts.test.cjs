@@ -65,3 +65,44 @@ test('辨識分行的商品明細，略過支付資訊，無法確認的欄位�
   ]);
   assert(rows.every(item => !item.selected));
 });
+
+test('全聯明細可讀含 TX 的商品並略過全支付及印花', () => {
+  const lines = [
+    '+33 義美全脂鮮乳 167', '*97 NONIO亮白漱口 139[TX', '+35 NONIO牙膏-亮白 99TX',
+    '&35 全菲仕樂印花張', '$0 *2 0TX', '共3項 小 計: 405', '全支付 405', '福利卡卡號 XXXX'
+  ];
+  assert.deepEqual(core.parseText(lines.join('\n')), [
+    { name: '義美全脂鮮乳', qty: 1, price: 167, selected: false },
+    { name: 'NONIO亮白漱口', qty: 1, price: 139, selected: false },
+    { name: 'NONIO牙膏-亮白', qty: 1, price: 99, selected: false }
+  ]);
+});
+
+test('大創跨行明細以小計核對單價乘數量，讀不清楚的金額留白', () => {
+  const lines = [
+    '收納箱 39 TX', '$39 X 1', '杯子 117 TX', '$39X3', '方型保鮮盒 39 TK', '$30 X 1',
+    '折紙玩具 39 TX', '合計 234', '現金 300'
+  ];
+  assert.deepEqual(core.parseText(lines.join('\n')), [
+    { name: '收納箱', qty: 1, price: 39, selected: false },
+    { name: '杯子', qty: 3, price: 39, selected: false },
+    { name: '方型保鮮盒', qty: '', price: '', selected: false },
+    { name: '折紙玩具', qty: '', price: '', selected: false }
+  ]);
+});
+
+test('照片背景有明確的紙張邊界時可縮小辨識範圍，滿版影像保留全幅', () => {
+  const width = 120;
+  const height = 160;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const p = (y * width + x) * 4;
+    const paper = x >= 28 && x < 89 && y >= 12 && y < 149;
+    pixels.set(paper ? [235, 234, 231, 255] : [154, 105, 65, 255], p);
+  }
+  const region = core.findReceiptRegion(pixels, width, height);
+  assert(region && region.x >= 26 && region.x <= 31);
+  assert(region.width >= 53 && region.width <= 63);
+  assert(region.y >= 10 && region.y <= 14);
+  assert.equal(core.findReceiptRegion(pixels.fill(245), width, height), null);
+});
