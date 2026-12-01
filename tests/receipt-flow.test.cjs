@@ -41,6 +41,9 @@ test('正常入口選圖與辨識，修正、勾選後匯入，照片只保存�
   const { w, $, dom, read, stored } = setup();
   w.document.querySelector('[data-view="receipt"]').click();
   assert($('receiptScreen').classList.contains('show'));
+  assert.equal($('receiptFile').type, 'file');
+  assert.equal($('receiptFile').accept, 'image/*');
+  assert.equal($('receiptFile').hasAttribute('capture'), false, '發票匯入應讓使用者選擇既有照片');
   await read();
   const cards = $('receiptRows').children;
   assert.equal(cards.length, 2);

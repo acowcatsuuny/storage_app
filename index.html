@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.15.1">
+<html lang="zh-Hant" data-app-version="v1.15.2">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -26,7 +26,7 @@
 <section class="screen" id="receiptScreen">
   <div class="section-heading"><h2>發票匯入</h2><button class="action line" type="button" data-view="inventory">返回庫存</button></div>
   <p class="tiny">選取明細清楚的發票照片。首次辨識需連網下載引擎與繁體中文資料，照片在此裝置處理。</p>
-  <div class="field"><label for="receiptFile">拍照／選取發票</label><input id="receiptFile" type="file" accept="image/*" capture="environment"></div>
+  <div class="field"><label for="receiptFile">選擇發票照片或截圖</label><input id="receiptFile" type="file" accept="image/*"></div>
   <p id="receiptMessage" class="tiny" role="status" aria-live="polite">請先選取發票照片。</p>
   <div id="receiptProgress" class="tiny hidden">處理中，可點「放棄這次匯入」停止。</div>
   <button id="discardReceipt" class="action line btn-wide" type="button" disabled>放棄這次匯入</button>
