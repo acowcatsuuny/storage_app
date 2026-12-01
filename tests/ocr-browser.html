@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>發票 OCR 瀏覽器測試</title>
+<body>
+<h1>發票 OCR 瀏覽器測試</h1>
+<p>使用合成發票驗證辨識 Worker。首次需下載繁體中文與英文資料。</p>
+<button id="start" type="button">開始 OCR 驗證</button>
+<pre id="result" role="status">尚未開始</pre>
+<script src="../assets/receipt-core.js"></script>
+<script>
+document.getElementById('start').onclick = async () => {
+  const button = document.getElementById('start');
+  const result = document.getElementById('result');
+  button.disabled = true;
+  result.textContent = '正在辨識…';
+  const worker = new Worker('../assets/receipt-ocr-worker.js');
+  const timeout = setTimeout(() => { worker.terminate(); result.textContent = 'FAIL 辨識逾時'; button.disabled = false; }, 180000);
+  const finish = text => { clearTimeout(timeout); worker.terminate(); result.textContent = text; button.disabled = false; };
+  worker.onerror = () => finish('FAIL Worker 執行錯誤');
+  worker.onmessage = event => {
+    if (event.data.type === 'error') return finish('FAIL OCR 初始化或辨識失敗');
+    if (event.data.type === 'progress') { result.textContent = '辨識中 ' + Math.round(event.data.progress * 100) + '%'; return; }
+    if (event.data.type === 'result') {
+      const rows = ReceiptCore.parseText(event.data.text);
+      const passed = rows.length === 2 && rows[0].name === '牛奶' && rows[0].qty === 2 && rows[0].price === 50 && rows[1].name === '麵包';
+      finish((passed ? 'PASS' : 'FAIL') + '\n' + JSON.stringify(rows, null, 2));
+    }
+  };
+  try {
+    const response = await fetch('fixtures/receipt-sample.png');
+    if (!response.ok) throw Error('fixture');
+    const blob = await response.blob();
+    const reader = new FileReader();
+    reader.onerror = () => finish('FAIL 讀取測試圖片失敗');
+    reader.onload = () => worker.postMessage({ image: reader.result });
+    reader.readAsDataURL(blob);
+  } catch { finish('FAIL 無法載入測試圖片'); }
+};
+</script>
+</body>
+</html>

@@ -81,3 +81,24 @@
   object-fit: cover;
   border-radius: 10px;
 }
+
+.receipt-entry { margin-bottom: 18px; }
+#receiptFields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#receiptFields:disabled { opacity: .65; }
+.receipt-preview { display: block; max-width: 100%; max-height: 280px; margin: 12px auto; border-radius: 12px; }
+.receipt-full-image { display: block; max-width: 100%; height: auto; }
+.modal:has(.receipt-full-image) { max-height: 85dvh; overflow-y: auto; }
+.receipt-row { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-top: 12px; }
+.receipt-select { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 13px; font-weight: 750; }
+.receipt-select input { width: 20px; height: 20px; }
+.receipt-row .field { margin-bottom: 8px; }
+.receipt-row .grid2 label { font-size: 12px; }
+.receipt-row input, .receipt-row select { margin-top: 5px; }
+.receipt-error { color: var(--red); font-weight: 750; }
+#receiptRawText { display: block; width: 100%; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; resize: vertical; }
+.receipt-tools { margin-top: 14px; }
+.receipt-archive-heading { font-size: 16px; margin-top: 24px; }
+.receipt-archive-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; margin-top: 8px; }
+@media (max-width: 360px) {
+  .receipt-row .grid2 { grid-template-columns: minmax(0, 1fr); }
+}

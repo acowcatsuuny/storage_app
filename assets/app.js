@@ -23,6 +23,51 @@ try{if(!localStorage.getItem(PEN_FIX_KEY)){
   stock.forEach(i=>{if(typeof i.name==='string'&&i.name.includes('原子筆')&&i.emoji==='✏️')i.emoji='🖊️'});
   localStorage.setItem(PEN_FIX_KEY,'1');localStorage.setItem(KEY,JSON.stringify(stock));
 }}catch(e){};
+const RECEIPT_KEY = 'daily_pantry_receipts_v1';
+let receipts = [];
+let receiptLoadFailed = false;
+try {
+  const savedReceipts = localStorage.getItem(RECEIPT_KEY);
+  receipts = ReceiptCore.validateReceipts(savedReceipts ? JSON.parse(savedReceipts) : []);
+} catch {
+  receiptLoadFailed = true;
+}
+function storedValue(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+let stockBaseline = storedValue(KEY);
+let receiptBaseline = storedValue(RECEIPT_KEY);
+
+function persistReceiptState(nextStock, nextReceipts, additionalEntries = []) {
+  if (localStorage.getItem(KEY) !== stockBaseline || localStorage.getItem(RECEIPT_KEY) !== receiptBaseline) {
+    throw Error('另一個頁面已更新資料，請先重新整理再操作');
+  }
+  const stockJSON = JSON.stringify(nextStock);
+  const receiptJSON = JSON.stringify(nextReceipts);
+  try {
+    ReceiptCore.writeStorage(localStorage, [[RECEIPT_KEY, receiptJSON], [KEY, stockJSON], ...additionalEntries]);
+  } catch {
+    throw Error('儲存失敗，已保留本次明細。請先匯出備份並確認儲存空間，再重試');
+  }
+  stock = nextStock;
+  receipts = nextReceipts;
+  stockBaseline = stockJSON;
+  receiptBaseline = receiptJSON;
+}
+
+function importReceiptBatch(rows, receipt) {
+  if (receiptLoadFailed) throw Error('已保存的發票資料無法讀取，請先匯出備份並還原有效備份');
+  const checkedReceipt = ReceiptCore.validateReceipts([receipt])[0];
+  const checkedRows = ReceiptCore.validateRows(rows.map(row => ({ ...row, selected: true })));
+  const items = checkedRows.map(row => ({
+    ...row, id: 'i' + crypto.randomUUID(), emoji: defaultEmoji(row.category, row.name),
+    barcode: '', url: '', favorite: true, photo: '', receiptId: checkedReceipt.id,
+    history: [{ type: 'restock', at: receipt.createdAt, quantity: row.qty, before: 0, after: row.qty }]
+  }));
+  persistReceiptState([...items, ...stock], [...receipts, checkedReceipt]);
+  render();
+}
+
 function allCategories(){
   const found=stock.map(i=>i.category).filter(c=>typeof c==='string'&&c.trim());
   const list=[...new Set([...BASE_CATEGORIES.filter(c=>c!=='其他'),...customCategories,...found.filter(c=>c!=='其他'),'其他'])];
@@ -82,7 +127,7 @@ function save(){
   for (const item of stock) {
     if (item.shopDismissed && !needsRestock(item)) delete item.shopDismissed;
   }
-  try{localStorage.setItem(KEY,JSON.stringify(stock));localStorage.setItem(SHOP_KEY,JSON.stringify(shopping));localStorage.setItem(CAT_KEY,JSON.stringify(customCategories));localStorage.setItem(LOC_KEY,JSON.stringify(customLocations))}catch{notify('儲存空間不足，請先匯出備份或移除圖片')}render()}
+  try{localStorage.setItem(KEY,JSON.stringify(stock));stockBaseline=localStorage.getItem(KEY);localStorage.setItem(SHOP_KEY,JSON.stringify(shopping));localStorage.setItem(CAT_KEY,JSON.stringify(customCategories));localStorage.setItem(LOC_KEY,JSON.stringify(customLocations))}catch{notify('儲存空間不足，請先匯出備份或移除圖片')}render()}
 function days(date){if(!date)return Infinity;const [y,m,d]=date.split('-').map(Number),t=new Date();return Math.round((new Date(y,m-1,d)-new Date(t.getFullYear(),t.getMonth(),t.getDate()))/86400000)}
 const low=i=>Number(i.qty)<=Number(i.target),near=i=>days(i.expiry)<=7;
 const expiredFood = item => item.category === '食品飲料' && days(item.expiry) < 0;
@@ -97,12 +142,12 @@ function shoppingGroups() {
 
 function status(i){if(Number(i.qty)===0)return ['已用完','out'];if(days(i.expiry)<0)return ['已過期','expired'];if(low(i))return ['需要補貨','low'];if(near(i))return ['即將到期','low'];return ['庫存正常','']}
 function get(id){return stock.find(i=>String(i.id)===String(id))}
-function nav(destination){if(destination==='add'){editId=null;resetForm()}if(destination==='detail'&&!get(selected)){destination='inventory'}if(destination==='shop'&&page!=='shop')lastPage=page;page=destination;if(destination==='shop'){$('backFromShop').textContent='← 返回'+({home:'首頁',inventory:'庫存清單',detail:'物品資訊',backup:'資料備份'}[lastPage]||'首頁')};document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('show',s.id===destination+'Screen'));document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===destination));const titles={home:['重要物品','常用與即將需要補貨的物品，一眼掌握。'],inventory:['庫存清單','你擁有的日用品與剩餘數量。'],detail:['物品資訊','查看商品細節、更新數量與期限。'],add:[editId?'編輯物品':'新增物品','新增庫存資訊，從此不再忘記。'],shop:['購物清單','低庫存自動提醒，補貨更有效率。'],backup:['資料備份','保留資料，換裝置也能延續使用。']};$('pageTitle').textContent=titles[destination][0];$('pageSubtitle').textContent=titles[destination][1];render();window.scrollTo({top:0,behavior:'instant'})}
+function nav(destination){if(destination==='add'){editId=null;resetForm()}if(destination==='detail'&&!get(selected)){destination='inventory'}if(destination==='shop'&&page!=='shop')lastPage=page;page=destination;if(destination==='receipt')ReceiptFeature.refresh();if(destination==='shop'){$('backFromShop').textContent='← 返回'+({home:'首頁',inventory:'庫存清單',detail:'物品資訊',backup:'資料備份'}[lastPage]||'首頁')};document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('show',s.id===destination+'Screen'));document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===destination));const titles={home:['重要物品','常用與即將需要補貨的物品，一眼掌握。'],inventory:['庫存清單','你擁有的日用品與剩餘數量。'],detail:['物品資訊','查看商品細節、更新數量與期限。'],add:[editId?'編輯物品':'新增物品','新增庫存資訊，從此不再忘記。'],shop:['購物清單','低庫存自動提醒，補貨更有效率。'],backup:['資料備份','保留資料，換裝置也能延續使用。'],receipt:['發票匯入','辨識明細、核對後批次加入庫存。']};$('pageTitle').textContent=titles[destination][0];$('pageSubtitle').textContent=titles[destination][1];render();window.scrollTo({top:0,behavior:'instant'})}
 function row(i){const st=status(i);return `<article class="item ${Number(i.qty)===0?'is-out':low(i)?'is-low':''}"><div class="item-upper"><button class="favorite ${i.favorite?'on':''}" title="${i.favorite?'取消重要物品':'標為重要物品'}" aria-label="${i.favorite?'取消重要物品':'標為重要物品'}：${safe(i.name)}" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★':'☆'}</button><div class="item-name"><div class="item-title">${emojiHtml(i)}${safe(i.name)}</div><div class="item-sub">${safe(i.category)} · ${safe(i.location||'未設定位置')}</div></div><button class="small-btn" data-action="detail" data-id="${safe(i.id)}">物品資訊 ›</button></div><div class="item-bottom"><span class="status ${st[1]}">${st[0]}${near(i)?' · '+(days(i.expiry)<0?'過期':'剩 '+days(i.expiry)+' 天'):''}</span><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" aria-label="減少 ${safe(i.name)} 數量" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${Number(i.qty)}</span><button data-action="plus" data-id="${safe(i.id)}" aria-label="增加 ${safe(i.name)} 數量">＋</button></div></div><div class="link-row"><button class="small-btn" data-action="shop-item" data-id="${safe(i.id)}">＋ 加入購物清單</button></div></article>`}
 function render(){
 $('totalCount').textContent=stock.length;$('lowCount').textContent=stock.filter(inAutoShopping).length;$('soonCount').textContent=stock.filter(near).length;
 const favorites=stock.filter(i=>i.favorite);$('favoriteItems').innerHTML=favorites.length?favorites.map(row).join(''):'<div class="empty"><div class="visual">☆</div>尚未標記重要物品。<br>到庫存清單點星號即可加入。</div>';
-updateLocationFilter();const cats=['全部',...allCategories()];$('categoryFilters').innerHTML=cats.map(c=>`<button class="chip ${c===filter?'current':''}" data-filter="${c}">${c}</button>`).join('');const q=$('searchInput').value.trim().toLowerCase();let locFilter=$('locationFilter').value;let filtered=stock.filter(i=>(filter==='全部'||i.category===filter)&&(locFilter==='全部'||(locFilter==='未設定'?!i.location:i.location===locFilter))&&(!statusFilter||(statusFilter==='expiry'&&near(i)))&&[i.name,i.location,i.barcode].join(' ').toLowerCase().includes(q));$('statusFilterBadge').innerHTML=statusFilter==='expiry'?'<button class="chip current status-filter-badge" data-action="clear-status-filter">到期提醒 ✕</button>':'';$('inventoryItems').innerHTML=filtered.length?filtered.map(row).join(''):'<div class="empty"><div class="visual">📦</div>目前沒有符合條件的物品。</div>';
+updateLocationFilter();const cats=['全部',...allCategories()];$('categoryFilters').innerHTML=cats.map(c=>`<button class="chip ${c===filter?'current':''}" data-filter="${safe(c)}">${safe(c)}</button>`).join('');const q=$('searchInput').value.trim().toLowerCase();let locFilter=$('locationFilter').value;let filtered=stock.filter(i=>(filter==='全部'||i.category===filter)&&(locFilter==='全部'||(locFilter==='未設定'?!i.location:i.location===locFilter))&&(!statusFilter||(statusFilter==='expiry'&&near(i)))&&[i.name,i.location,i.barcode].join(' ').toLowerCase().includes(q));$('statusFilterBadge').innerHTML=statusFilter==='expiry'?'<button class="chip current status-filter-badge" data-action="clear-status-filter">到期提醒 ✕</button>':'';$('inventoryItems').innerHTML=filtered.length?filtered.map(row).join(''):'<div class="empty"><div class="visual">📦</div>目前沒有符合條件的物品。</div>';
 if(page==='detail'){const i=get(selected);if(i)detail(i)}
 const { auto, manual } = shoppingGroups();
 const autoRows = auto.map(item => {
@@ -193,6 +238,7 @@ function removePhoto(item) {
         return;
       }
       stock = updated;
+      stockBaseline = localStorage.getItem(KEY);
       closeDialog();
       render();
       notify('已刪除照片');
@@ -200,8 +246,8 @@ function removePhoto(item) {
   ]);
 }
 
-function detail(i){const st=status(i);$('detailContent').innerHTML=`<div class="detail"><div class="tiny">${safe(i.category)} · ${safe(i.location||'未設定位置')}</div><div class="big-name">${emojiHtml(i)}${safe(i.name)}</div><div style="margin-top:7px"><span class="status ${st[1]}">${st[0]}</span></div><div class="detail-data"><div><div class="label">到期日期</div><div class="value">${safe(i.expiry||'未設定')}</div></div><div><div class="label">商品價格</div><div class="value">${i.price!==''&&i.price!=null?'NT$ '+Number(i.price):'未設定'}</div></div><div><div class="label">目標存量</div><div class="value">${Number(i.target)}</div></div><div><div class="label">商品條碼</div><div class="value" style="font-size:12px;word-break:break-word">${safe(i.barcode||'未設定')}</div></div></div>${detailPhoto(i)}</div><div class="detail-qty"><div><strong>目前庫存</strong><div class="tiny">點選－或＋更新數量</div></div><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${i.qty}</span><button data-action="plus" data-id="${safe(i.id)}">＋</button></div></div><div class="tiny" style="margin:0 0 8px;font-weight:750">物品管理</div><div class="stack"><button class="action solid" data-action="edit" data-id="${safe(i.id)}">✎ 編輯物品資訊</button><button class="action" data-action="shop-item" data-id="${safe(i.id)}">加入購物清單</button></div><div class="stack" style="margin-top:9px"><button class="action line" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★ 取消重要標記':'☆ 標記重要'}</button><button class="action danger" data-action="delete" data-id="${safe(i.id)}">🗑 刪除物品</button></div>${inventoryHistory(i)}`}
-function resetForm(){ updateCategorySelect();updateLocationSelect();$('itemForm').reset();emojiTouched=false;setEmoji(defaultEmoji($('itemCategory').value,''));$('itemQty').value=1;$('itemTarget').value=2;$('itemFavorite').checked=true;formPhoto='';$('photoStatus').textContent='圖片會縮小後儲存在目前瀏覽器；可選擇不拍攝。';$('receiptStatus').textContent='可附上發票照片作參考；目前不支援自動 OCR 擷取品名。';$('formHeading').textContent='新增物品'; }
+function detail(i){const st=status(i);$('detailContent').innerHTML=`<div class="detail"><div class="tiny">${safe(i.category)} · ${safe(i.location||'未設定位置')}</div><div class="big-name">${emojiHtml(i)}${safe(i.name)}</div><div style="margin-top:7px"><span class="status ${st[1]}">${st[0]}</span></div><div class="detail-data"><div><div class="label">到期日期</div><div class="value">${safe(i.expiry||'未設定')}</div></div><div><div class="label">商品價格</div><div class="value">${i.price!==''&&i.price!=null?'NT$ '+Number(i.price):'未設定'}</div></div><div><div class="label">目標存量</div><div class="value">${Number(i.target)}</div></div><div><div class="label">商品條碼</div><div class="value" style="font-size:12px;word-break:break-word">${safe(i.barcode||'未設定')}</div></div></div>${detailPhoto(i)}${i.receiptId?`<button class="action line btn-wide" type="button" data-action="receipt-view" data-id="${safe(i.receiptId)}">查看購買發票</button>`:''}</div><div class="detail-qty"><div><strong>目前庫存</strong><div class="tiny">點選－或＋更新數量</div></div><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${i.qty}</span><button data-action="plus" data-id="${safe(i.id)}">＋</button></div></div><div class="tiny" style="margin:0 0 8px;font-weight:750">物品管理</div><div class="stack"><button class="action solid" data-action="edit" data-id="${safe(i.id)}">✎ 編輯物品資訊</button><button class="action" data-action="shop-item" data-id="${safe(i.id)}">加入購物清單</button></div><div class="stack" style="margin-top:9px"><button class="action line" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★ 取消重要標記':'☆ 標記重要'}</button><button class="action danger" data-action="delete" data-id="${safe(i.id)}">🗑 刪除物品</button></div>${inventoryHistory(i)}`}
+function resetForm(){ updateCategorySelect();updateLocationSelect();$('itemForm').reset();emojiTouched=false;setEmoji(defaultEmoji($('itemCategory').value,''));$('itemQty').value=1;$('itemTarget').value=2;$('itemFavorite').checked=true;formPhoto='';$('photoStatus').textContent='圖片會縮小後儲存在目前瀏覽器；可選擇不拍攝。';$('formHeading').textContent='新增物品'; }
 function edit(id){const i=get(id);if(!i)return;page='add';nav('add');editId=i.id;const fields={itemName:i.name,itemQty:i.qty,itemTarget:i.target,itemCategory:i.category,itemLocation:i.location,itemExpiry:i.expiry,itemPrice:i.price,itemBarcode:i.barcode,itemShopUrl:i.url};Object.entries(fields).forEach(([key,v])=>$(key).value=v??'');$('itemFavorite').checked=!!i.favorite;setEmoji(emojiOf(i));emojiTouched=true;updateCategorySelect(i.category);updateLocationSelect(i.location);formPhoto=i.photo||'';$('formHeading').textContent='編輯物品';$('pageTitle').textContent='編輯物品'}
 function dialog(title,html,buttons){$('modalTitle').textContent=title;$('modalBody').innerHTML=html;$('modalActions').innerHTML='';buttons.forEach(b=>{const el=document.createElement('button');el.className='action '+(b.className||'');el.textContent=b.label;el.onclick=b.onClick;$('modalActions').append(el)});$('modalShade').classList.remove('hidden')}
 function closeDialog(){stopScanner();$('modalShade').classList.add('hidden')}
@@ -279,7 +325,7 @@ function completeRestock(item) {
 
 function sendShop(){const { auto, manual } = shoppingGroups();const content=['🛒 日日庫存購物清單',...[...auto, ...manual].map(i=>'☐ '+i.name)].join('\n');if(navigator.share){navigator.share({title:'日日庫存購物清單',text:content}).catch(()=>{})}else if(navigator.clipboard?.writeText){navigator.clipboard.writeText(content).then(()=>notify('購物清單已複製')).catch(()=>downloadText(content,'購物清單.txt','text/plain'))}else{downloadText(content,'購物清單.txt','text/plain')}}
 function downloadText(content,name,type){const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
-function exportData(){downloadText(JSON.stringify({version:'wireframe-'+APP_VERSION,stock,shopping,categories:customCategories,locations:customLocations},null,2),'日日庫存-備份.json','application/json');notify('已匯出備份')}
+function exportData(){downloadText(JSON.stringify({version:'wireframe-'+APP_VERSION,stock,shopping,categories:customCategories,locations:customLocations,receipts},null,2),'日日庫存-備份.json','application/json');notify('已匯出備份')}
 function stopScanner(){if(scanState){scanState.stop=true;scanState.stream?.getTracks().forEach(t=>t.stop());scanState=null}}
 async function scan(){if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){dialog('條碼掃描尚不可用','<p>相機掃描需要 HTTPS 網站與相機權限。你可以先在表單中手動輸入條碼。</p>',[{label:'知道了',className:'solid',onClick:closeDialog}]);return}if(!('BarcodeDetector' in window)){dialog('瀏覽器不支援條碼辨識','<p>此裝置的瀏覽器沒有條碼辨識功能。你仍可手動輸入商品條碼。</p>',[{label:'知道了',className:'solid',onClick:closeDialog}]);return}try{const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});scanState={stream,stop:false};dialog('掃描商品條碼','<video id="camVideo" class="cam" autoplay muted playsinline></video><p class="hint">將商品條碼置中；若無法辨識，可手動輸入條碼。</p>',[{label:'關閉相機',className:'solid',onClick:closeDialog}]);const video=$('camVideo');video.srcObject=stream;await video.play();const all=await BarcodeDetector.getSupportedFormats();const formats=['ean_13','ean_8','upc_a','code_128'].filter(f=>all.includes(f));if(!formats.length)throw Error('此瀏覽器未支援常見商品條碼格式');const detector=new BarcodeDetector({formats});for(let n=0;n<160&&scanState&&!scanState.stop;n++){let found=await detector.detect(video);if(found.length){$('itemBarcode').value=found[0].rawValue;closeDialog();notify('已帶入商品條碼；請繼續填寫商品資訊');return}await new Promise(r=>setTimeout(r,150))}if(scanState){closeDialog();notify('目前無法辨識條碼，請改用手動輸入')}}catch(err){closeDialog();dialog('掃描失敗',`<p>${safe(err.message)}。可改用手動輸入條碼。</p>`,[{label:'知道了',className:'solid',onClick:closeDialog}])}}
 $('addCategory').addEventListener('click',createCategory);updateCategorySelect();$('addLocation').addEventListener('click',createLocation);updateLocationSelect();$('locationFilter').addEventListener('change',render);
@@ -290,11 +336,11 @@ $('itemName').addEventListener('input',suggestEmoji);$('itemCategory').addEventL
 $('emojiClear').addEventListener('click',()=>{emojiTouched=true;setEmoji('')});
 syncEmoji();
 $('itemPhoto').addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;const img=new Image(),url=URL.createObjectURL(f);img.onload=()=>{const c=document.createElement('canvas');const s=Math.min(1,700/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);formPhoto=c.toDataURL('image/jpeg',.64);URL.revokeObjectURL(url);$('photoStatus').textContent=`已選取 ${f.name}，照片將隨庫存記錄儲存。`};img.onerror=()=>{$('photoStatus').textContent='無法讀取圖片，請換一張試試';URL.revokeObjectURL(url)};img.src=url});
-$('itemReceipt').addEventListener('change',e=>{const f=e.target.files?.[0];$('receiptStatus').textContent=f?`已選取「${f.name}」。MVP 目前不會自動辨識發票，也不會保存發票照片。`:'可附上發票照片作參考；目前不支援自動 OCR 擷取品名。'});
 $('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('itemName').value.trim(),qty=Number($('itemQty').value),target=Number($('itemTarget').value);if(!name||!Number.isSafeInteger(qty)||qty<0||!Number.isSafeInteger(target)||target<0){notify('請填寫有效名稱與整數數量');return}const i={id:editId||'i'+Date.now()+Math.random().toString(36).slice(2),name,emoji:$('itemEmoji').value.trim(),qty,target,category:$('itemCategory').value,location:$('itemLocation').value.trim(),expiry:$('itemExpiry').value,price:$('itemPrice').value.trim(),barcode:$('itemBarcode').value.trim(),url:$('itemShopUrl').value.trim(),favorite:$('itemFavorite').checked,photo:formPhoto};if (editId) {
   const previous = get(editId);
   if (Array.isArray(previous?.history)) i.history = previous.history;
   if (previous?.shopDismissed === true) i.shopDismissed = true;
+  if (previous?.receiptId) i.receiptId = previous.receiptId;
   if (previous && Number(previous.qty) !== qty) recordQuantity(i, 'adjust', Number(previous.qty));
   stock = stock.map(item => item.id === editId ? i : item);
 } else {
@@ -303,9 +349,59 @@ $('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('ite
 $('backFromDetail').addEventListener('click',()=>nav(detailReturnPage));
 $('backFromShop').addEventListener('click',()=>{const destination=['home','inventory','detail','backup'].includes(lastPage)?lastPage:'home';nav(destination)});
 $('searchInput').addEventListener('input',render);$('shopInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addManualShop()}});$('addShop').addEventListener('click',addManualShop);$('shareShop').addEventListener('click',sendShop);$('scanBarcode').addEventListener('click',scan);$('exportData').addEventListener('click',exportData);$('importButton').addEventListener('click',()=>$('importFile').click());
-$('importFile').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.stock)||!Array.isArray(d.shopping))throw Error('檔案格式不符合');dialog('匯入庫存備份',`<p>匯入 ${d.stock.length} 筆庫存資料會覆蓋目前資料。確定嗎？</p>`,[{label:'取消',onClick:closeDialog},{label:'確認匯入',className:'solid',onClick:()=>{stock=d.stock.filter(i=>i&&typeof i.name==='string'&&i.name.trim()).map(i=>({...i,id:i.id||'i'+Math.random(),qty:Math.max(0,Number(i.qty)||0),target:Math.max(0,Number(i.target)||0)}));shopping=d.shopping.filter(i=>i&&typeof i.name==='string');customCategories=[...new Set([...(Array.isArray(d.categories)?d.categories:[]),...stock.map(i=>i.category)].filter(c=>typeof c==='string').map(c=>c.trim()).filter(c=>c&&!BASE_CATEGORIES.includes(c)))];customLocations=[...new Set([...(Array.isArray(d.locations)?d.locations:[]),...stock.map(i=>i.location)].filter(c=>typeof c==='string').map(c=>c.trim()).filter(c=>c&&!BASE_LOCATIONS.includes(c)))];updateCategorySelect();updateLocationSelect();closeDialog();save();nav('inventory');notify('匯入完成')}}])}catch(err){notify('無法匯入：'+err.message)}finally{e.target.value=''}});
+$('importFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || !Array.isArray(data.stock) || !Array.isArray(data.shopping)) throw Error('檔案格式不符合');
+    const restoredReceipts = ReceiptCore.validateReceipts(data.receipts);
+    const receiptIds = new Set(restoredReceipts.map(receipt => receipt.id));
+    const restoredStock = data.stock.filter(item => item && typeof item.name === 'string' && item.name.trim()).map(item => {
+      const restored = { ...item, id: item.id || 'i' + crypto.randomUUID(), qty: Math.max(0, Number(item.qty) || 0), target: Math.max(0, Number(item.target) || 0) };
+      if (!receiptIds.has(restored.receiptId)) delete restored.receiptId;
+      return restored;
+    });
+    const restoredShopping = data.shopping.filter(item => item && typeof item.name === 'string');
+    const restoredCategories = [...new Set([...(Array.isArray(data.categories) ? data.categories : []), ...restoredStock.map(item => item.category)]
+      .filter(value => typeof value === 'string').map(value => value.trim()).filter(value => value && !BASE_CATEGORIES.includes(value)))];
+    const restoredLocations = [...new Set([...(Array.isArray(data.locations) ? data.locations : []), ...restoredStock.map(item => item.location)]
+      .filter(value => typeof value === 'string').map(value => value.trim()).filter(value => value && !BASE_LOCATIONS.includes(value)))];
+    dialog('匯入庫存備份', `<p>匯入 ${restoredStock.length} 筆庫存及 ${restoredReceipts.length} 張發票會覆蓋目前資料。確定嗎？</p>`, [
+      { label: '取消', onClick: closeDialog },
+      { label: '確認匯入', className: 'solid', onClick: () => {
+        try {
+          persistReceiptState(restoredStock, restoredReceipts, [
+            [SHOP_KEY, JSON.stringify(restoredShopping)], [CAT_KEY, JSON.stringify(restoredCategories)], [LOC_KEY, JSON.stringify(restoredLocations)]
+          ]);
+          shopping = restoredShopping;
+          customCategories = restoredCategories;
+          customLocations = restoredLocations;
+          receiptLoadFailed = false;
+          updateCategorySelect();
+          updateLocationSelect();
+          ReceiptFeature.refresh();
+          closeDialog();
+          nav('inventory');
+          notify('匯入完成');
+        } catch (error) {
+          closeDialog();
+          notify(error.message);
+        }
+      }}
+    ]);
+  } catch (error) {
+    notify('無法匯入：' + error.message);
+  } finally {
+    event.target.value = '';
+  }
+});
 $('modalShade').addEventListener('click',e=>{if(e.target===$('modalShade'))closeDialog()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDialog()});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-nav],[data-view],[data-filter],[data-action]');if(!b)return;const {nav:n,view,filter:f,action,id}=b.dataset;if(n){if(n==='inventory')statusFilter='';nav(n);return}if(view){if(view==='inventory')statusFilter='';nav(view);return}if(f){filter=f;render();return}const i=get(id);switch(action){case 'soon':statusFilter='expiry';filter='全部';$('searchInput').value='';$('locationFilter').value='全部';nav('inventory');break;case 'clear-status-filter':statusFilter='';render();break;case 'favorite':if(i){i.favorite=!i.favorite;save()}break;case 'minus':change(id,-1);break;case 'plus':change(id,1);break;case 'detail':selected=id;detailReturnPage=page;nav('detail');break;case 'edit':edit(id);break;case 'delete':remove(id);break;case 'remove-photo':removePhoto(i);break;case 'shop-item':if(i)addShopping(i);break;case 'shop-remove':removeShopping(id,b.dataset.auto==='true');break;case 'shop-done':if(b.dataset.auto==='true'){if(i)completeRestock(i)}else{shopping=shopping.filter(s=>String(s.id)!==String(id));save();notify('購物項目已完成')}break;}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-nav],[data-view],[data-filter],[data-action]');if(!b)return;const {nav:n,view,filter:f,action,id}=b.dataset;if(n){if(n==='inventory')statusFilter='';nav(n);return}if(view){if(view==='inventory')statusFilter='';nav(view);return}if(f){filter=f;render();return}const i=get(id);switch(action){case 'soon':statusFilter='expiry';filter='全部';$('searchInput').value='';$('locationFilter').value='全部';nav('inventory');break;case 'clear-status-filter':statusFilter='';render();break;case 'favorite':if(i){i.favorite=!i.favorite;save()}break;case 'minus':change(id,-1);break;case 'plus':change(id,1);break;case 'detail':selected=id;detailReturnPage=page;nav('detail');break;case 'edit':edit(id);break;case 'delete':remove(id);break;case 'remove-photo':removePhoto(i);break;case 'receipt-view':ReceiptFeature.view(id);break;case 'shop-item':if(i)addShopping(i);break;case 'shop-remove':removeShopping(id,b.dataset.auto==='true');break;case 'shop-done':if(b.dataset.auto==='true'){if(i)completeRestock(i)}else{shopping=shopping.filter(s=>String(s.id)!==String(id));save();notify('購物項目已完成')}break;}}
 );
+ReceiptFeature.init({
+  categories: allCategories, locations: allLocations, receipts: () => receipts,
+  importBatch: importReceiptBatch, dialog, closeDialog, notify
+});
 render();
 })();

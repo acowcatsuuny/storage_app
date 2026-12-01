@@ -1,0 +1,173 @@
+// 執行前需讓 NODE_PATH 包含 jsdom，測試不會連網或讀取真實庫存。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const flush = () => new Promise(resolve => setTimeout(resolve, 10));
+const image = 'data:image/jpeg;base64,/9j/AA==';
+
+function setup() {
+  const dom = new JSDOM(source('index.html'), { url: 'https://test.invalid/storage_app/', runScripts: 'outside-only' });
+  const w = dom.window;
+  w.scrollTo = () => {};
+  w.localStorage.setItem('daily_pantry_wireframe_v1', JSON.stringify([{ id: 'old', name: '既有物品', category: '其他', qty: 7, target: 1, history: [{ type: 'restock', at: 1, quantity: 7, before: 0, after: 7 }] }]));
+  w.localStorage.setItem('daily_pantry_pen_emoji_fix_v15', '1');
+  w.URL.createObjectURL = () => 'blob:test';
+  w.URL.revokeObjectURL = () => {};
+  w.Image = class { width = 500; height = 1000; async decode() {} };
+  w.HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, drawImage() {} });
+  w.HTMLCanvasElement.prototype.toDataURL = () => image;
+  const workers = [];
+  w.Worker = class {
+    constructor() { this.terminated = false; workers.push(this); }
+    postMessage() { queueMicrotask(() => this.onmessage({ data: { type: 'result', text: '牛奶 2 50 100\n麵包 1 35\n總計 135' } })); }
+    terminate() { this.terminated = true; }
+  };
+  for (const file of ['receipt-core.js', 'receipts.js', 'app.js']) w.eval(source('assets/' + file));
+  const $ = id => w.document.getElementById(id);
+  const stored = () => JSON.parse(w.localStorage.getItem('daily_pantry_wireframe_v1'));
+  async function choose() {
+    Object.defineProperty($('receiptFile'), 'files', { configurable: true, value: [new w.File(['sample'], '發票.jpg', { type: 'image/jpeg' })] });
+    $('receiptFile').dispatchEvent(new w.Event('change'));
+    await flush();
+  }
+  async function read() { await choose(); $('recognizeReceipt').click(); await flush(); }
+  return { w, $, dom, choose, read, stored, workers };
+}
+
+test('正常入口選圖與辨識，修正、勾選後匯入，照片只保存一份，備份往返', async () => {
+  const { w, $, dom, read, stored } = setup();
+  w.document.querySelector('[data-view="receipt"]').click();
+  assert($('receiptScreen').classList.contains('show'));
+  await read();
+  const cards = $('receiptRows').children;
+  assert.equal(cards.length, 2);
+  assert.equal(stored().length, 1);
+  $('receiptImport').click();
+  assert.match($('receiptMessage').textContent, /勾選/);
+  cards[0].querySelector('[data-field="name"]').value = '修正牛奶';
+  cards[0].querySelector('[data-field="selected"]').checked = true;
+  $('receiptImport').click();
+  const items = stored();
+  assert.equal(items.length, 2);
+  assert.equal(items[0].name, '修正牛奶');
+  assert.equal(items[0].qty, 2);
+  assert.equal(items[0].price, 50);
+  assert.equal(items[1].qty, 7);
+  assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1')).length, 1);
+  $('receiptImport').click();
+  assert.equal(stored().length, 2);
+  w.document.querySelector('[data-action="detail"]').click();
+  w.document.querySelector('[data-action="receipt-view"]').click();
+  assert.equal($('modalBody').querySelector('img').getAttribute('src'), image);
+  let exported;
+  w.Blob = class { constructor(parts) { exported = parts.join(''); } };
+  w.HTMLAnchorElement.prototype.click = () => {};
+  $('exportData').click();
+  const backup = JSON.parse(exported);
+  assert.equal(backup.receipts[0].image, image);
+  assert.equal(backup.stock[0].receiptId, backup.receipts[0].id);
+  Object.defineProperty($('importFile'), 'files', { configurable: true, value: [{ text: async () => exported }] });
+  $('importFile').dispatchEvent(new w.Event('change'));
+  await flush();
+  $('modalActions').lastElementChild.click();
+  assert.deepEqual(stored(), backup.stock);
+  // 編輯物品後仍保留發票連結。
+  w.document.querySelector('[data-action="detail"]').click();
+  w.document.querySelector('[data-action="edit"]').click();
+  $('itemName').value = '編輯後';
+  $('itemForm').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  assert.equal(stored()[0].receiptId, backup.receipts[0].id);
+  dom.window.close();
+});
+
+test('第二個寫入失敗時復原照片與庫存，重試只建立一次', async () => {
+  const { w, $, dom, read, stored } = setup();
+  await read();
+  $('receiptSelectAll').click();
+  const originalSet = w.Storage.prototype.setItem;
+  w.Storage.prototype.setItem = function (key, value) { if (key === 'daily_pantry_wireframe_v1') throw Error('quota'); return originalSet.call(this, key, value); };
+  $('receiptImport').click();
+  assert.equal(stored().length, 1);
+  assert.equal(w.localStorage.getItem('daily_pantry_receipts_v1'), null);
+  assert.equal($('receiptRows').children.length, 2);
+  assert.match($('receiptMessage').textContent, /儲存失敗/);
+  w.Storage.prototype.setItem = originalSet;
+  $('receiptImport').click();
+  assert.equal(stored().length, 3);
+  assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1')).length, 1);
+  dom.window.close();
+});
+
+test('初始化期間取消會終止 Worker，遲到的結果不會寫入新草稿', async () => {
+  const { w, $, dom, choose, stored } = setup();
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; this.terminated = false; }
+    postMessage() {}
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  $('discardReceipt').click();
+  await flush();
+  assert.equal(worker.terminated, true);
+  await choose();
+  worker.onmessage({ data: { type: 'result', text: '舊結果 50' } });
+  assert.equal($('receiptRows').children.length, 0);
+  assert.equal(stored().length, 1);
+  dom.window.close();
+});
+
+test('辨識引擎初始化失敗會終止 Worker 並允許重新辨識', async () => {
+  const { w, $, dom, choose, stored } = setup();
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; this.terminated = false; }
+    postMessage() { queueMicrotask(() => this.onmessage({ data: { type: 'error' } })); }
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal(worker.terminated, true);
+  assert.equal($('recognizeReceipt').disabled, false);
+  assert.match($('receiptMessage').textContent, /辨識未完成/);
+  assert.equal(stored().length, 1);
+  dom.window.close();
+});
+
+test('舊備份可還原、無效照片備份不覆蓋資料', async () => {
+  const { w, $, dom, stored } = setup();
+  const before = stored();
+  const input = data => Object.defineProperty($('importFile'), 'files', { configurable: true, value: [{ text: async () => JSON.stringify(data) }] });
+  input({ stock: [], shopping: [], receipts: [{ id: 'bad', image: 'javascript:alert(1)' }] });
+  $('importFile').dispatchEvent(new w.Event('change'));
+  await flush();
+  assert.deepEqual(stored(), before);
+  input({ stock: [{ id: 'restored', name: '舊版備份物品', qty: 3, target: 1 }], shopping: [] });
+  $('importFile').dispatchEvent(new w.Event('change'));
+  await flush();
+  $('modalActions').lastElementChild.click();
+  assert.equal(stored()[0].name, '舊版備份物品');
+  assert.deepEqual(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1')), []);
+  dom.window.close();
+});
+
+
+test('另頁更新庫存時停止匯入，保留草稿供使用者處理', async () => {
+  const { w, $, dom, read, stored } = setup();
+  await read();
+  $('receiptSelectAll').click();
+  const changed = [...stored(), { id: 'other-tab', name: '另一頁新增物品', qty: 1, target: 0 }];
+  w.localStorage.setItem('daily_pantry_wireframe_v1', JSON.stringify(changed));
+  $('receiptImport').click();
+  assert.deepEqual(stored(), changed);
+  assert.match($('receiptMessage').textContent, /另一個頁面/);
+  assert.equal(w.localStorage.getItem('daily_pantry_receipts_v1'), null);
+  assert.equal($('receiptRows').children.length, 2);
+  dom.window.close();
+});
