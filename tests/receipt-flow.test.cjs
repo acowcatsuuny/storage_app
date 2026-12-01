@@ -25,7 +25,7 @@ function setup() {
     postMessage() { queueMicrotask(() => this.onmessage({ data: { type: 'result', text: '牛奶 2 50 100\n麵包 1 35\n總計 135' } })); }
     terminate() { this.terminated = true; }
   };
-  for (const file of ['receipt-core.js', 'receipts.js', 'app.js']) w.eval(source('assets/' + file));
+  for (const file of ['receipt-core.js', 'receipts.js', 'barcode.js', 'app.js']) w.eval(source('assets/' + file));
   const $ = id => w.document.getElementById(id);
   const stored = () => JSON.parse(w.localStorage.getItem('daily_pantry_wireframe_v1'));
   async function choose() {

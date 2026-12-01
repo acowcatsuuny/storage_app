@@ -8,3 +8,5 @@
 - 執行時下載繁體中文與英文 Tesseract 語言資料（Apache-2.0），https://github.com/naptha/tessdata
 
 照片由瀏覽器內的 Web Worker 處理，應用程式不會將照片傳送到 OCR 伺服器。首次辨識需連網下載上述執行元件及語言資料。
+
+商品條碼查詢使用 [Open Food Facts 系列公開 API](https://openfoodfacts.github.io/documentation/docs/Product-Opener/api/tutorials/scanning-cosmetics-pet-food-and-other-products/)。查詢結果與保存後的物品資訊提供商品來源連結。資料庫採 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)，個別內容採 [Database Contents License](https://opendatacommons.org/licenses/dbcl/1-0/)。

@@ -102,3 +102,9 @@
 @media (max-width: 360px) {
   .receipt-row .grid2 { grid-template-columns: minmax(0, 1fr); }
 }
+
+.barcode-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.barcode-controls input { min-width: 0; }
+.barcode-candidate { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; overflow-wrap: anywhere; }
+.barcode-candidate p, .product-source { margin: 4px 0 8px; }
+#barcodeResult:not(:empty) { margin-top: 8px; overflow-wrap: anywhere; }
