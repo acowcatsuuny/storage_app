@@ -502,26 +502,31 @@ test('4800 萬畫素照片可先縮小供辨識，附件仍可儲存', async t =
   assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
 });
 
-test('iPhone 主 PaddleOCR 失敗後先用輕量引擎並標示實際來源', async t => {
+test('iPhone 直接使用 PaddleOCR 輕量模型，失敗則切換 Tesseract.js', async t => {
   const { w, $, dom, choose } = setup({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});
   t.after(() => dom.window.close());
   $('receiptEngine').value = 'paddle';
-  const attempted = [];
+  const workers = [];
   w.Worker = class {
-    constructor(url) { this.url = url; }
+    constructor(url) { this.script = url.pathname.split('/').at(-1); workers.push(this); }
     postMessage(data) {
-      attempted.push([this.url.pathname.split('/').at(-1), data.modelSize]);
-      const result = data.modelSize === 'tiny' ? {type:'result',text:'收納袋 49\n合計 49'} : {type:'error'};
-      queueMicrotask(()=>this.onmessage({data:result}));
+      this.data = data;
+      const result = this.script === 'receipt-paddle-worker.mjs'
+        ? { type: 'error' }
+        : { type: 'result', text: '收納袋 49\n合計 49' };
+      queueMicrotask(() => this.onmessage({ data: result }));
     }
-    terminate() {}
+    terminate() { this.terminated = true; }
   };
   await choose();
   $('recognizeReceipt').click();
   await flush();
-  assert.deepEqual(attempted, [['receipt-paddle-worker.mjs','small'],['receipt-paddle-worker.mjs','tiny']]);
-  assert.match($('receiptResultSource').textContent, /PaddleOCR 輕量/);
-  assert.match($('receiptRawText').value,/收納袋/);
+  assert.deepEqual(workers.map(worker => [worker.script, worker.data.modelSize]),
+    [['receipt-paddle-worker.mjs', 'tiny'], ['receipt-ocr-worker.js', undefined]]);
+  assert.equal(workers[0].data.sourcePhoto.size, 4, '輕量引擎應使用已縮小的預覽 JPEG');
+  assert(workers.every(worker => worker.terminated));
+  assert.match($('receiptResultSource').textContent, /Tesseract\.js/);
+  assert.match($('receiptRawText').value, /收納袋/);
 });
 
 test('備用引擎的可疑中文品名先要求校對，人工修正後可整理', async t => {
@@ -549,7 +554,7 @@ test('備用引擎的可疑中文品名先要求校對，人工修正後可整�
   assert.equal($('receiptRows').children.length,1);
 });
 
-test('辨識途中重載會恢復發票和部分文字，iPhone 重試優先使用輕量模型', async t => {
+test('辨識途中重載會恢復發票和部分文字，iPhone 重試預選 Tesseract.js', async t => {
   const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)';
   const first = setup({ userAgent });
   t.after(() => first.dom.window.close());
@@ -567,7 +572,8 @@ test('辨識途中重載會恢復發票和部分文字，iPhone 重試優先使�
   assert(second.$('receiptScreen').classList.contains('show'));
   assert.equal(second.$('receiptPreview').getAttribute('src'), image);
   assert.equal(second.$('receiptRawText').value, '收納袋 49');
-  assert.match(second.$('receiptMessage').textContent, /中斷/);
+  assert.match(second.$('receiptMessage').textContent, /中斷.*Tesseract\.js/);
+  assert.equal(second.$('receiptEngine').value, 'tesseract');
   assert.equal(second.workers.length, 0);
   let request;
   second.w.Worker = class {
@@ -579,8 +585,8 @@ test('辨識途中重載會恢復發票和部分文字，iPhone 重試優先使�
   };
   second.$('recognizeReceipt').click();
   await flush();
-  assert.equal(request.modelSize, 'tiny');
-  assert.match(second.$('receiptResultSource').textContent, /輕量/);
+  assert.equal(request.modelSize, undefined);
+  assert.match(second.$('receiptResultSource').textContent, /Tesseract\.js/);
   assert.equal(second.stored().length, 1);
   second.$('discardReceipt').click();
   assert.equal(second.w.sessionStorage.length, 0);
@@ -609,6 +615,7 @@ test('桌面與 iPhone 預設啟動 Tesseract.js，並可改用 PaddleOCR', asyn
     $('recognizeReceipt').click();
     await flush();
     assert.deepEqual(scripts, ['receipt-ocr-worker.js', 'receipt-paddle-worker.mjs']);
+    if (userAgent) assert.match($('receiptResultSource').textContent, /輕量模式/);
     assert.match($('receiptResultSource').textContent, /PaddleOCR/);
   }
 });

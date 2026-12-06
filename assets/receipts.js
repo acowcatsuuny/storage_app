@@ -55,7 +55,8 @@
     interruptedOCR = saved.interrupted === true;
     $('receiptPreview').src = draft.image;
     $('receiptReview').classList.remove('hidden');
-    if (Array.from($('receiptEngine').options).some(option => option.value === saved.engine)) {
+    const recoverWithTesseract = interruptedOCR && isIPhone && saved.engine === 'paddle';
+    if (!recoverWithTesseract && Array.from($('receiptEngine').options).some(option => option.value === saved.engine)) {
       $('receiptEngine').value = saved.engine;
     }
     setEngine();
@@ -66,8 +67,9 @@
     if (text && Object.hasOwn(engineNames, resultEngine)) {
       showResultSource({ engine: resultEngine, text, needsReview: needsOCRReview(text, ReceiptCore.parseText(text)) });
     }
+    const recoveryMessage = recoverWithTesseract ? '已切換為 Tesseract.js，可重新辨識。' : '可重新辨識或繼續編輯。';
     message(interruptedOCR
-      ? '上次辨識中斷。已恢復照片和已有文字，可重新辨識或繼續編輯。'
+      ? '上次辨識中斷。已恢復照片和已有文字。' + recoveryMessage
       : '已恢復上次的發票草稿。');
     return true;
   }
@@ -465,6 +467,7 @@
     if (!draft || busy || !$('receiptCropTools').hidden) return;
     const selectedEngine = $('receiptEngine').value;
     const native = selectedEngine === 'live-text';
+    const lightPaddle = isIPhone && selectedEngine === 'paddle';
     const current = { cancelled: false, worker: null, cancel: null, finishEarly: null };
     job = current;
     setBusy(true);
@@ -473,7 +476,7 @@
     let engineTimer;
     try {
       checkpoint(!native);
-      const photo = await croppedPhoto(sourcePhoto || photoBlob(draft.image), crop);
+      const photo = await croppedPhoto((!lightPaddle && sourcePhoto) || photoBlob(draft.image), crop);
       if (current.cancelled) return;
       if (native) {
         clearNativePreview();
@@ -507,13 +510,8 @@
             if (!enhanced) { reject(Error(reason)); return; }
             current.worker?.terminate();
             current.worker = null;
-            if (engine === 'small' && isIPhone) {
-              message('PaddleOCR 尚未完成，正在載入輕量模式…');
-              start('tiny');
-            } else {
-              message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
-              start('tesseract');
-            }
+            message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
+            start('tesseract');
           };
           const waitForWorker = ms => {
             clearTimeout(engineTimer);
@@ -549,12 +547,12 @@
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
             waitForWorker({ small: 45_000, tiny: 25_000, tesseract: 30_000 }[engine]);
             worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
-              ...(enhanced ? { modelSize: engine, compactPhoto: isIPhone } : {}) });
+              ...(enhanced ? { modelSize: engine } : {}) });
           } catch {
             failed(workerError);
           }
         };
-        start(selectedEngine === 'paddle' ? (isIPhone && interruptedOCR ? 'tiny' : 'small') : 'tesseract');
+        start(selectedEngine === 'paddle' ? (lightPaddle ? 'tiny' : 'small') : 'tesseract');
       });
       if (current.cancelled) return;
       interruptedOCR = false;
@@ -674,7 +672,8 @@
     $('receiptFile').addEventListener('change', chooseFile);
     $('receiptCamera').addEventListener('change', chooseFile);
     $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());
-    if (!isIPhone) $('receiptLiveTextOption').remove();
+    if (isIPhone) $('receiptPaddleOption').textContent = 'PaddleOCR（輕量模式）';
+    else $('receiptLiveTextOption').remove();
     $('receiptEngine').value = 'tesseract';
     $('receiptEngine').addEventListener('change', () => { setEngine(); checkpoint(); });
     $('receiptRawText').addEventListener('change', () => checkpoint());

@@ -76,8 +76,8 @@ self.onmessage = async ({ data }) => {
     });
     const cv = openCV instanceof Promise ? await openCV : openCV;
     bitmap = await createImageBitmap(data.sourcePhoto);
-    const maxEdge = lightweight ? 2200 : data.compactPhoto ? 3000 : 4096;
-    const maxPixels = lightweight ? 3_000_000 : data.compactPhoto ? 4_500_000 : 12_500_000;
+    const maxEdge = lightweight ? 2200 : 4096;
+    const maxPixels = lightweight ? 3_000_000 : 12_500_000;
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height), Math.sqrt(maxPixels / (bitmap.width * bitmap.height)));
     const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d', { willReadFrequently: true });
