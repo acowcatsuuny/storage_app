@@ -31,6 +31,7 @@
     $('receiptFile').disabled = value || !!draft;
     $('recognizeReceipt').disabled = value || !draft;
     $('discardReceipt').disabled = !draft && !value;
+    $('discardReceipt').textContent = value ? (draft ? '停止辨識' : '停止讀取照片') : '放棄這次匯入';
     $('receiptImport').disabled = value || !draft;
     updateAttachmentButton();
     $('receiptProgress').classList.toggle('hidden', !value);
@@ -77,14 +78,33 @@
     });
   }
 
+  function waitForPhoto(promise, ms, disposeLate) {
+    return new Promise((resolve, reject) => {
+      let expired = false;
+      const timer = setTimeout(() => {
+        expired = true;
+        reject(Error('讀取照片逾時，請重新選取照片。'));
+      }, ms);
+      promise.then(value => {
+        clearTimeout(timer);
+        if (expired) disposeLate?.(value);
+        else resolve(value);
+      }, error => {
+        clearTimeout(timer);
+        if (!expired) reject(error);
+      });
+    });
+  }
+
   async function imageData(file) {
-    if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) throw Error('請選擇 20 MB 以內的圖片');
+    const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
+    if (!isImage || file.size > 20 * 1024 * 1024) throw Error('請選擇 20 MB 以內的圖片');
     let bitmap;
     let url;
     try {
       if (typeof createImageBitmap === 'function') {
         try {
-          bitmap = await createImageBitmap(file);
+          bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close());
         } catch {
           // 某些瀏覽器可用 Image 讀取點陣圖解碼器尚未支援的照片格式。
         }
@@ -93,8 +113,19 @@
       if (!image) {
         url = URL.createObjectURL(file);
         image = new Image();
+        const loaded = typeof image.decode === 'function' ? null : new Promise((resolve, reject) => {
+          image.onload = resolve;
+          image.onerror = reject;
+        });
         image.src = url;
-        try { await image.decode(); } catch { throw Error('無法讀取圖片，請改用 JPEG 或 PNG'); }
+        try {
+          await waitForPhoto(loaded || image.decode(), 10_000);
+        } catch (error) {
+          if (error?.message?.includes('逾時')) throw error;
+          throw Error('無法讀取圖片，請改用 JPEG 或 PNG。');
+        } finally {
+          image.onload = image.onerror = null;
+        }
       }
       if (!image.width || !image.height || image.width * image.height > 40_000_000) throw Error('圖片尺寸過大，請先縮小後重試');
       const scale = Math.min(1, 2000 / Math.max(image.width, image.height));
@@ -138,8 +169,11 @@
     } catch (error) {
       if (!current.cancelled) message(error.message || '無法讀取圖片，請改用 JPEG 或 PNG', true);
     } finally {
-      if (job === current) { job = null; setBusy(false); }
-      $('receiptFile').value = '';
+      if (job === current) {
+        job = null;
+        $('receiptFile').value = '';
+        setBusy(false);
+      }
     }
   }
 
@@ -155,43 +189,53 @@
       const text = await new Promise((resolve, reject) => {
         current.cancel = () => reject(Error('已停止辨識'));
         let partial;
+        const timeout = '發票辨識逾時。照片已保留，可重新辨識或手動新增明細。';
         timer = setTimeout(() => {
           if (partial !== undefined) resolve(partial);
-          else reject(Error('辨識逾時，請裁切清晰的發票照片後重試'));
-        }, 180_000);
+          else reject(Error(timeout));
+        }, 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
         const start = enhanced => {
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
-          const failed = () => {
+          const failed = reason => {
             if (current.cancelled) return;
-            if (partial !== undefined) { resolve(partial); return; }
-            if (!enhanced) { reject(Error('辨識未完成')); return; }
             clearTimeout(engineTimer);
+            if (partial !== undefined) { resolve(partial); return; }
+            if (!enhanced) { reject(Error(reason)); return; }
             current.worker?.terminate();
             current.worker = null;
-            message('正在使用備用引擎辨識發票…');
+            message('主要引擎尚未完成，正在使用備用引擎辨識…');
             start(false);
           };
+          const waitForWorker = ms => {
+            clearTimeout(engineTimer);
+            engineTimer = setTimeout(() => failed(timeout), ms);
+          };
+          const workerError = '辨識未完成。照片已保留，可重新辨識或手動新增明細。';
           try {
             const worker = new Worker(url, enhanced ? { type: 'module' } : undefined);
             current.worker = worker;
             worker.onmessage = event => {
               if (current.cancelled || worker !== current.worker) return;
-              clearTimeout(engineTimer);
-              if (event.data.type === 'partial') {
-                partial = event.data.text;
-                message('正在重讀照片並核對商品明細…');
+              const { type, text, progress } = event.data;
+              if (type === 'partial') {
+                partial = text;
+                message('已讀到部分結果，正在核對明細…');
+                waitForWorker(18_000);
               }
-              if (event.data.type === 'result') resolve(event.data.text);
-              if (event.data.type === 'error') failed();
-              if (event.data.type === 'progress') message(`正在辨識文字…${Math.round(event.data.progress * 100)}%`);
+              if (type === 'result') resolve(text);
+              if (type === 'error') failed(workerError);
+              if (type === 'progress' && partial === undefined) {
+                message(enhanced ? '正在辨識發票文字…' : `備用引擎正在辨識…${Math.round(progress * 100)}%`);
+                waitForWorker(35_000);
+              }
             };
-            worker.onerror = () => { if (worker === current.worker) failed(); };
-            if (enhanced) engineTimer = setTimeout(failed, 70_000);
-            worker.postMessage({ image: draft.image, sourcePhoto });
+            worker.onerror = () => { if (worker === current.worker) failed(workerError); };
+            waitForWorker(enhanced ? 45_000 : 30_000);
+            worker.postMessage({ image: draft.image, sourcePhoto: enhanced ? sourcePhoto : null });
           } catch {
-            failed();
+            failed(workerError);
           }
         };
         start(!!sourcePhoto);
@@ -202,8 +246,8 @@
       $('receiptRows').replaceChildren();
       rows.forEach(addRow);
       message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到商品明細。可改選交易明細照片、手動新增明細，或只儲存發票附件。');
-    } catch {
-      if (!current.cancelled) message('辨識未完成。請確認網路，或手動新增明細後匯入。', true);
+    } catch (error) {
+      if (!current.cancelled) message(error.message, true);
     } finally {
       current.cancelled = true;
       clearTimeout(timer);
@@ -220,6 +264,18 @@
         { label: '重新辨識', className: 'solid', onClick: () => { app.closeDialog(); recognize(); } }
       ]);
     } else recognize();
+  }
+
+  function stopOrDiscard() {
+    if (!job || !draft) { discard(); return; }
+    const current = job;
+    current.cancelled = true;
+    current.worker?.terminate();
+    current.worker = null;
+    current.cancel?.();
+    job = null;
+    setBusy(false);
+    message('已停止辨識。照片已保留，可重新辨識或手動新增明細。');
   }
 
   function discard() {
@@ -282,7 +338,7 @@
     app = callbacks;
     $('receiptFile').addEventListener('change', chooseFile);
     $('recognizeReceipt').addEventListener('click', confirmRecognition);
-    $('discardReceipt').addEventListener('click', discard);
+    $('discardReceipt').addEventListener('click', stopOrDiscard);
     $('receiptAddRow').addEventListener('click', () => addRow({ selected: true }));
     $('receiptSelectAll').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = true; }));
     $('receiptSelectNone').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = false; }));

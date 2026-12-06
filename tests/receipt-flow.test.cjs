@@ -246,3 +246,87 @@ test('主要 OCR 引擎失敗時切換備用 Worker，保留草稿且可正常�
   assert.equal(stored().length, 1);
   dom.window.close();
 });
+
+test('快速解碼卡住時自動改用瀏覽器圖片讀取，遲到的點陣圖會釋放', async () => {
+  const { w, $, dom, choose } = setup();
+  const time = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => time(fn, delay >= 4000 ? 1 : delay, ...args);
+  let release;
+  let closed = false;
+  w.createImageBitmap = () => new Promise(resolve => { release = resolve; });
+  await choose();
+  assert.equal($('recognizeReceipt').disabled, false);
+  release({ close() { closed = true; } });
+  await flush();
+  assert.equal(closed, true);
+  dom.window.close();
+});
+
+test('照片讀取逾時會恢復選圖，不會將預覽留在處理中', async () => {
+  const { w, $, dom, choose } = setup();
+  const time = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => time(fn, delay >= 4000 ? 1 : delay, ...args);
+  w.Image = class { decode() { return new Promise(() => {}); } };
+  await choose();
+  assert.equal($('receiptFile').disabled, false);
+  assert.match($('receiptMessage').textContent, /逾時/);
+  assert($('receiptProgress').classList.contains('hidden'));
+  dom.window.close();
+});
+
+test('停止辨識會保留照片以便重試或手動輸入', async () => {
+  const { w, $, dom, choose } = setup();
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; }
+    postMessage() {}
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  assert.equal($('discardReceipt').textContent, '停止辨識');
+  $('discardReceipt').click();
+  assert(worker.terminated);
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  assert.equal($('receiptAddRow').matches(':disabled'), false);
+  assert.equal($('recognizeReceipt').disabled, false);
+  dom.window.close();
+});
+
+test('主要引擎停在載入時切換備用；備用也卡住時保留照片並恢復操作', async () => {
+  const { w, $, dom, choose } = setup();
+  const time = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => time(fn, [45_000, 30_000].includes(delay) ? 2 : delay, ...args);
+  const created = [];
+  w.Worker = class {
+    constructor(url) { this.script = url.pathname; created.push(this); }
+    postMessage(data) { this.sourcePhoto = data.sourcePhoto; }
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(created.map(worker=>worker.script.split('/').at(-1)), ['receipt-paddle-worker.mjs','receipt-ocr-worker.js']);
+  assert.equal(created[1].sourcePhoto, null);
+  assert(created.every(worker=>worker.terminated));
+  assert.match($('receiptMessage').textContent, /逾時/);
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  assert.equal($('recognizeReceipt').disabled, false);
+  dom.window.close();
+});
+
+test('已收到部分明細但後續核對卡住時，顯示已有結果', async () => {
+  const { w, $, dom, choose } = setup();
+  const time = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => time(fn, delay === 18_000 ? 2 : delay, ...args);
+  w.Worker = class {
+    postMessage() { queueMicrotask(() => this.onmessage({ data: { type: 'partial', text: '牛奶 1 50' } })); }
+    terminate() {}
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '牛奶');
+  assert.equal($('recognizeReceipt').disabled, false);
+  dom.window.close();
+});
