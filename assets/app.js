@@ -230,12 +230,22 @@ function containerOptions(containers) {
   return containers.map(container => `<option value="${safe(container.id)}">${safe(container.name)}</option>`).join('');
 }
 
-function updateItemContainer(wanted = '') {
+function updateItemContainer(wanted = '', shelf = 0) {
   const containers = containersAt($('itemLocation').value);
   const select = $('itemContainer');
   select.innerHTML = containerOptions(containers);
   if (containers.some(container => container.id === wanted)) select.value = wanted;
   $('itemContainerField').hidden = containers.length < 2;
+  updateItemShelf(shelf);
+}
+
+function updateItemShelf(wanted = 0) {
+  const container = containersAt($('itemLocation').value).find(entry => entry.id === $('itemContainer').value);
+  const labels = shelfLabels(container);
+  $('itemShelfField').hidden = !hasShelves(container?.style);
+  const select = $('itemShelf');
+  select.replaceChildren(...labels.map((label, index) => new Option(label, String(index))));
+  select.value = String(Math.min(wanted, labels.length - 1));
 }
 
 function itemPlaceLabel(item) {
@@ -727,7 +737,7 @@ function applyNameMatch() {
 }
 
 function resetForm(){ dismissedNameMatch='';$('nameMatch').hidden=true;if(scanState)closeDialog();BarcodeLookup.reset();updateCategorySelect();updateLocationSelect();$('itemForm').reset();updateItemContainer();emojiTouched=false;setEmoji(defaultEmoji($('itemCategory').value,''));$('itemQty').value=1;$('itemTarget').value=2;$('itemFavorite').checked=true;formPhoto='';$('photoStatus').textContent='圖片會縮小後儲存在目前瀏覽器；可選擇不拍攝。';$('formHeading').textContent='新增物品'; }
-function edit(id){const i=get(id);if(!i)return;page='add';nav('add');editId=i.id;const fields={itemName:i.name,itemQty:i.qty,itemTarget:i.target,itemCategory:i.category,itemLocation:i.location,itemExpiry:i.expiry,itemPrice:i.price,itemBarcode:i.barcode,itemShopUrl:i.url};Object.entries(fields).forEach(([key,v])=>$(key).value=v??'');BarcodeLookup.restoreSource(i.productSource);$('itemFavorite').checked=!!i.favorite;setEmoji(emojiOf(i));emojiTouched=true;updateCategorySelect(i.category);updateLocationSelect(i.location);updateItemContainer(containerOf(i));formPhoto=i.photo||'';$('formHeading').textContent='編輯物品';$('pageTitle').textContent='編輯物品'}
+function edit(id){const i=get(id);if(!i)return;page='add';nav('add');editId=i.id;const fields={itemName:i.name,itemQty:i.qty,itemTarget:i.target,itemCategory:i.category,itemLocation:i.location,itemExpiry:i.expiry,itemPrice:i.price,itemBarcode:i.barcode,itemShopUrl:i.url};Object.entries(fields).forEach(([key,v])=>$(key).value=v??'');BarcodeLookup.restoreSource(i.productSource);$('itemFavorite').checked=!!i.favorite;setEmoji(emojiOf(i));emojiTouched=true;updateCategorySelect(i.category);updateLocationSelect(i.location);updateItemContainer(containerOf(i), itemShelf(i));formPhoto=i.photo||'';$('formHeading').textContent='編輯物品';$('pageTitle').textContent='編輯物品'}
 function dialog(title,html,buttons){$('modalTitle').textContent=title;$('modalBody').innerHTML=html;$('modalActions').innerHTML='';buttons.forEach(b=>{const el=document.createElement('button');el.className='action '+(b.className||'');el.textContent=b.label;el.onclick=b.onClick;$('modalActions').append(el)});$('modalShade').classList.remove('hidden')}
 function closeDialog(){stopScanner();$('modalShade').classList.add('hidden')}
 function remove(id){const i=get(id);if(!i)return;dialog('刪除物品',`<p>確定刪除「${safe(i.name)}」？刪除後無法復原。</p>`,[{label:'取消',onClick:closeDialog},{label:'確認刪除',className:'danger',onClick:()=>{stock=stock.filter(x=>x.id!==id);closeDialog();save();nav('inventory');notify('已刪除物品')}}])}
@@ -856,7 +866,7 @@ async function scan() {
     ]);
   }
 }
-$('addCategory').addEventListener('click',createCategory);updateCategorySelect();$('addLocation').addEventListener('click',()=>createLocation());updateLocationSelect();$('locationFilter').addEventListener('change',render);$('itemLocation').addEventListener('change',()=>updateItemContainer());
+$('addCategory').addEventListener('click',createCategory);updateCategorySelect();$('addLocation').addEventListener('click',()=>createLocation());updateLocationSelect();$('locationFilter').addEventListener('change',render);$('itemLocation').addEventListener('change',()=>updateItemContainer());$('itemContainer').addEventListener('change',()=>updateItemShelf());
 $('emojiChoices').innerHTML=EMOJI_OPTIONS.map(e=>`<button type="button" data-emoji="${safe(e)}" aria-label="選擇 ${safe(e)}" aria-pressed="false">${safe(e)}</button>`).join('');
 $('emojiChoices').addEventListener('click',e=>{const b=e.target.closest('[data-emoji]');if(b){emojiTouched=true;setEmoji(b.dataset.emoji)}});
 $('itemEmoji').addEventListener('input',()=>{emojiTouched=true;syncEmoji()});
@@ -866,12 +876,15 @@ $('skipNameMatch').addEventListener('click', () => { dismissNameMatch(); $('item
 $('emojiClear').addEventListener('click',()=>{emojiTouched=true;setEmoji('')});
 syncEmoji();
 $('itemPhoto').addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;const img=new Image(),url=URL.createObjectURL(f);img.onload=()=>{const c=document.createElement('canvas');const s=Math.min(1,700/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);formPhoto=c.toDataURL('image/jpeg',.64);URL.revokeObjectURL(url);$('photoStatus').textContent=`已選取 ${f.name}，照片將隨庫存記錄儲存。`};img.onerror=()=>{$('photoStatus').textContent='無法讀取圖片，請換一張試試';URL.revokeObjectURL(url)};img.src=url});
-$('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('itemName').value.trim(),qty=Number($('itemQty').value),target=Number($('itemTarget').value);if(!name||!Number.isSafeInteger(qty)||qty<0||!Number.isSafeInteger(target)||target<0){notify('請填寫有效名稱與整數數量');return}const i={id:editId||'i'+Date.now()+Math.random().toString(36).slice(2),name,emoji:$('itemEmoji').value.trim(),qty,target,category:$('itemCategory').value,location:$('itemLocation').value.trim(),cabinetContainer:$('itemContainer').value,expiry:$('itemExpiry').value,price:$('itemPrice').value.trim(),barcode:$('itemBarcode').value.trim(),url:$('itemShopUrl').value.trim(),favorite:$('itemFavorite').checked,photo:formPhoto};const productSource=BarcodeLookup.selectedSource();if(productSource)i.productSource=productSource;if (editId) {
+$('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('itemName').value.trim(),qty=Number($('itemQty').value),target=Number($('itemTarget').value);if(!name||!Number.isSafeInteger(qty)||qty<0||!Number.isSafeInteger(target)||target<0){notify('請填寫有效名稱與整數數量');return}const i={id:editId||'i'+Date.now()+Math.random().toString(36).slice(2),name,emoji:$('itemEmoji').value.trim(),qty,target,category:$('itemCategory').value,location:$('itemLocation').value.trim(),cabinetContainer:$('itemContainer').value,expiry:$('itemExpiry').value,price:$('itemPrice').value.trim(),barcode:$('itemBarcode').value.trim(),url:$('itemShopUrl').value.trim(),favorite:$('itemFavorite').checked,photo:formPhoto};if(!$('itemShelfField').hidden)i.cabinetShelf=Number($('itemShelf').value);const productSource=BarcodeLookup.selectedSource();if(productSource)i.productSource=productSource;if (editId) {
   const previous = get(editId);
   if (Array.isArray(previous?.history)) i.history = previous.history;
   if (previous?.shopDismissed === true) i.shopDismissed = true;
   if (previous?.receiptId) i.receiptId = previous.receiptId;
-  if (previous?.location === i.location && containerOf(previous) === i.cabinetContainer && Number.isInteger(previous.cabinetShelf)) i.cabinetShelf = previous.cabinetShelf;
+  if (previous?.location === i.location && containerOf(previous) === i.cabinetContainer &&
+      i.cabinetShelf === Math.min(itemShelf(previous), $('itemShelf').options.length - 1)) {
+    i.cabinetShelf = itemShelf(previous);
+  }
   if (previous && Number(previous.qty) !== qty) recordQuantity(i, 'adjust', Number(previous.qty));
   stock = stock.map(item => item.id === editId ? i : item);
 } else {

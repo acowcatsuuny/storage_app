@@ -276,3 +276,26 @@ test('容器可新增並選用自訂類型，下一次新增仍可選用', t => 
   assert.deepEqual(settings.find(([id]) => id === typeId)[1], { name: '工具箱', style: 'box' });
   assert.equal(settings.find(([, value]) => value.name === '修理工具箱')[1].typeId, typeId);
 });
+
+test('新增與編輯可直接指定有層架的容器樓層', t => {
+  const { window, document, $, openAdd } = setup(t);
+  openAdd();
+  $('itemLocation').value = '冰箱';
+  $('itemLocation').dispatchEvent(new window.Event('change'));
+  assert.equal($('itemShelfField').hidden, true);
+  $('itemContainer').value = 'legacy';
+  $('itemContainer').dispatchEvent(new window.Event('change'));
+  assert.equal($('itemShelfField').hidden, false);
+  $('itemShelf').value = '2';
+  $('itemName').value = '測試優格';
+  $('itemForm').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  const getItem = () => JSON.parse(window.localStorage.getItem('daily_pantry_wireframe_v1')).find(item => item.name === '測試優格');
+  assert.equal(getItem().cabinetShelf, 2);
+  document.querySelector('#inventoryItems [data-action="detail"][data-id="'+getItem().id+'"]').click();
+  document.querySelector('#detailContent [data-action="edit"]').click();
+  assert.equal($('itemShelf').value, '2');
+  $('itemShelf').value = '1';
+  $('itemShelf').dispatchEvent(new window.Event('change'));
+  $('itemForm').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  assert.equal(getItem().cabinetShelf, 1);
+});
