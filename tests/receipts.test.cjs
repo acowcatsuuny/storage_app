@@ -231,3 +231,9 @@ test('同一文字框的重讀可修正不確定品名，鄰列與金額欄保�
   assert.deepEqual(revised.map(item=>item.text), ['小雞腿','77']);
   assert.equal(name.text, '小雕腿');
 });
+
+test('分欄辨識的中文數量不會黏到品名，品名內的中文字仍保留', () => {
+  assert.deepEqual(core.parseText('怡漾鹼性離子水  一  29\n一口餅  二  58\n合計 87').map(row=>[row.name,row.qty,row.price]), [
+    ['怡漾鹼性離子水',1,29], ['一口餅',2,29]
+  ]);
+});

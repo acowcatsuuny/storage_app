@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.23.1">
+<html lang="zh-Hant" data-app-version="v1.23.2">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -97,6 +97,7 @@
     <button id="recognizeReceipt" type="button" class="action solid btn-wide">開始辨識／重新辨識</button>
     <fieldset id="receiptTextStage" class="receipt-stage">
       <legend>辨識結果</legend>
+      <p id="receiptResultSource" class="tiny" role="status" hidden></p>
       <p id="receiptLiveTextHelp" class="tiny" hidden>長按預覽照片選取並複製文字，再貼到下方。也可以在欄位的 iPhone 選單使用「掃描文字」。</p>
       <img id="receiptNativePreview" class="receipt-preview" alt="選區照片，可使用原況文字" hidden>
       <label for="receiptRawText">辨識文字，可直接修改</label>

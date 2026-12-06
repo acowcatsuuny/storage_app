@@ -496,3 +496,49 @@ test('4800 萬畫素照片可先縮小供辨識，附件仍可儲存', async t =
   $('receiptSaveAttachment').click();
   assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
 });
+
+test('iPhone 主 PaddleOCR 失敗後先用輕量引擎並標示實際來源', async t => {
+  const { w, $, dom, choose } = setup({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});
+  t.after(() => dom.window.close());
+  $('receiptEngine').value = 'paddle';
+  const attempted = [];
+  w.Worker = class {
+    constructor(url) { this.url = url; }
+    postMessage(data) {
+      attempted.push([this.url.pathname.split('/').at(-1), data.modelSize]);
+      const result = data.modelSize === 'tiny' ? {type:'result',text:'收納袋 49\n合計 49'} : {type:'error'};
+      queueMicrotask(()=>this.onmessage({data:result}));
+    }
+    terminate() {}
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(attempted, [['receipt-paddle-worker.mjs','small'],['receipt-paddle-worker.mjs','tiny']]);
+  assert.match($('receiptResultSource').textContent, /PaddleOCR 輕量/);
+  assert.match($('receiptRawText').value,/收納袋/);
+});
+
+test('備用引擎的可疑中文品名先要求校對，人工修正後可整理', async t => {
+  const { w, $, dom, choose } = setup();
+  t.after(() => dom.window.close());
+  w.Worker = class {
+    constructor(url,options){this.main=options?.type==='module';}
+    postMessage() {
+      const result=this.main?{type:'error'}:{type:'result',text:'品名 數量 售價\nTARE 164 49\nIEEE PIE 1 139\nPBAEETHE 1 130\n合計 356'};
+      queueMicrotask(()=>this.onmessage({data:result}));
+    }
+    terminate() {}
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.match($('receiptResultSource').textContent, /備用引擎/);
+  $('receiptParseText').click();
+  assert.match($('modalTitle').textContent, /先核對/);
+  assert.equal($('receiptRows').children.length,0);
+  $('modalActions').firstElementChild.click();
+  $('receiptRawText').value='收納袋 49\n合計 49';
+  $('receiptParseText').click();
+  assert.equal($('receiptRows').children.length,1);
+});

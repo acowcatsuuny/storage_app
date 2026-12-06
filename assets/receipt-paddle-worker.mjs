@@ -1,5 +1,4 @@
 const cdn = 'https://cdn.jsdelivr.net/npm/';
-const model = 'PP-OCRv6_small';
 
 async function readReceipt(ocr, image, toTraditional, limit) {
   const [result] = await ocr.predict(image, {
@@ -43,6 +42,8 @@ function stronger(first, second) {
 }
 
 self.onmessage = async ({ data }) => {
+  const lightweight = data.modelSize === 'tiny';
+  const model = lightweight ? 'PP-OCRv6_tiny' : 'PP-OCRv6_small';
   let engine;
   let image;
   let contrastImage;
@@ -75,7 +76,9 @@ self.onmessage = async ({ data }) => {
     });
     const cv = openCV instanceof Promise ? await openCV : openCV;
     bitmap = await createImageBitmap(data.sourcePhoto);
-    const scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height), Math.sqrt(12_500_000 / (bitmap.width * bitmap.height)));
+    const maxEdge = lightweight ? 2200 : 4096;
+    const maxPixels = lightweight ? 3_000_000 : 12_500_000;
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height), Math.sqrt(maxPixels / (bitmap.width * bitmap.height)));
     const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.fillStyle = '#fff';
@@ -87,21 +90,21 @@ self.onmessage = async ({ data }) => {
 
     const toTraditional = Converter({ from: 'cn', to: 'tw' });
     self.postMessage({ type: 'progress', progress: .2 });
-    const first = await readReceipt(engine, image, toTraditional, 1200);
+    const first = await readReceipt(engine, image, toTraditional, lightweight ? 960 : 1200);
     let best = first;
     const proofOnly = ReceiptCore.isProofOnly(first.text);
     if (first.rows.length) self.postMessage({ type: 'partial', text: first.text });
-    if (!proofOnly) {
+    if (!proofOnly && (!lightweight || !first.balanced)) {
       try {
         let base = first;
-        if (!first.balanced && ReceiptCore.receiptHasTotal(first.text)) {
+        if (!lightweight && !first.balanced && ReceiptCore.receiptHasTotal(first.text)) {
           // 近拍照片的數字直欄容易黏在一起，換偵測尺度重新切分。
           const compact = await readReceipt(engine, image, toTraditional, 960);
           base = best = stronger(first, compact);
           if (base.balanced) self.postMessage({ type: 'partial', text: base.text });
         }
 
-        const second = await readReceipt(engine, image, toTraditional, 1920);
+        const second = await readReceipt(engine, image, toTraditional, lightweight ? 1200 : 1920);
         best = stronger(base, second);
         if (best === base && base !== first && base.balanced && !samePrices(base, second)) {
           const repaired = receiptCandidate(ReceiptCore.reconcileReceiptNames(base.items, second.items, base.rows));
@@ -111,7 +114,7 @@ self.onmessage = async ({ data }) => {
         const uncertainName = tiedNumbers && base.rows.some((row, index) =>
           nameKey(row.name) !== nameKey(second.rows[index].name) &&
           Math.min(base.nameScores[index], second.nameScores[index]) < .95);
-        if (uncertainName || !best.balanced) {
+        if (!lightweight && (uncertainName || !best.balanced)) {
           const contrasted = new OffscreenCanvas(canvas.width, canvas.height);
           const filter = contrasted.getContext('2d', { willReadFrequently: true });
           filter.filter = 'grayscale(1) contrast(1.35)';

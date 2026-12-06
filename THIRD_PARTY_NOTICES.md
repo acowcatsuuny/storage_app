@@ -2,7 +2,7 @@
 
 發票辨識使用 PaddleOCR.js 0.4.2（Apache-2.0），並保留 Tesseract.js 7.0.0（Apache-2.0）作為備用引擎。本庫存應用程式的授權狀態與這些第三方元件各自適用的授權分別管理。
 
-- PaddleOCR.js 與 PP-OCRv6 small 模型（Apache-2.0），https://github.com/PaddlePaddle/PaddleOCR
+- PaddleOCR.js 與 PP-OCRv6 small 與 tiny 模型（Apache-2.0），https://github.com/PaddlePaddle/PaddleOCR
 - PaddleOCR.js 透過 jsDelivr 載入 [ONNX Runtime Web 1.26.0](https://github.com/microsoft/onnxruntime)（MIT）與 [OpenCV.js](https://github.com/TechStark/opencv-js)（Apache-2.0）。PaddleOCR.js 在執行時下載官方模型資料。
 - 繁體字形整理使用 [opencc-js 1.0.5](https://github.com/nk2028/opencc-js)（MIT），字典資料源自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。
 - Tesseract.js，https://github.com/naptha/tesseract.js/tree/v7.0.0

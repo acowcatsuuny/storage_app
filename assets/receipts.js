@@ -12,6 +12,9 @@
   let crop = null;
   let cropDrag = null;
   let nativePreviewURL = '';
+  const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
+  const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', backup: 'Tesseract 備用引擎' };
+  let lastResult = null;
   const wholePhoto = { left: 0, top: 0, right: 100, bottom: 100 };
 
   function message(text, error = false) {
@@ -28,6 +31,24 @@
     const button = $('receiptSaveAttachment');
     button.disabled = busy || !draft || saved;
     button.textContent = saved ? '發票附件已儲存' : '只儲存發票附件';
+  }
+
+  function needsOCRReview(text, rows) {
+    if (!rows.length || ReceiptCore.receiptBalances(text, rows)) return false;
+    if (ReceiptCore.receiptHasTotal(text)) return true;
+    const chineseColumns = /(?:品名|項目)[^\n]*(?:數量|單價|售價)/.test(text);
+    const latinNames = rows.filter(row => /[A-Z]/i.test(row.name) && !/\p{Script=Han}/u.test(row.name));
+    return chineseColumns && latinNames.length >= 2 && latinNames.length * 2 >= rows.length;
+  }
+
+  function showResultSource(result = null) {
+    lastResult = result;
+    const source = $('receiptResultSource');
+    source.hidden = !result;
+    source.classList.toggle('receipt-error', !!result?.needsReview);
+    source.textContent = result
+      ? `辨識來源：${engineNames[result.engine]}${result.needsReview ? '。品名或金額有待核對，請先修正再整理。' : ''}`
+      : '';
   }
 
   function showStage(next) {
@@ -331,6 +352,7 @@
       $('receiptReview').classList.remove('hidden');
       $('receiptRows').replaceChildren();
       $('receiptRawText').value = '';
+      showResultSource();
       showStage('text');
       updateCrop(null);
       const camera = input.id === 'receiptCamera';
@@ -371,7 +393,7 @@
         return;
       }
       message('正在載入辨識引擎與模型…');
-      const text = await new Promise((resolve, reject) => {
+      const result = await new Promise((resolve, reject) => {
         current.cancel = () => reject(Error('已停止辨識'));
         let partial;
         const timeout = '發票辨識逾時。照片已保留，可重新辨識或手動新增明細。';
@@ -380,7 +402,8 @@
           else reject(Error(timeout));
         }, 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
-        const start = enhanced => {
+        const start = engine => {
+          const enhanced = engine !== 'backup';
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
           const failed = reason => {
@@ -390,8 +413,13 @@
             if (!enhanced) { reject(Error(reason)); return; }
             current.worker?.terminate();
             current.worker = null;
-            message('主要引擎尚未完成，正在使用備用引擎辨識…');
-            start(false);
+            if (engine === 'small' && isIPhone) {
+              message('PaddleOCR 尚未完成，正在載入輕量模式…');
+              start('tiny');
+            } else {
+              message('PaddleOCR 尚未完成，正在使用 Tesseract 備用引擎…');
+              start('backup');
+            }
           };
           const waitForWorker = ms => {
             clearTimeout(engineTimer);
@@ -405,10 +433,10 @@
               if (current.cancelled || worker !== current.worker) return;
               const { type, text, progress } = event.data;
               if (type === 'partial') {
-                partial = text;
+                partial = { text, engine };
                 const rows = ReceiptCore.parseText(text);
                 if (ReceiptCore.receiptBalances(text, rows)) {
-                  current.finishEarly = () => resolve(text);
+                  current.finishEarly = () => resolve({ text, engine });
                   $('discardReceipt').textContent = '使用目前結果';
                   message(`已核對 ${rows.length} 項與票面總額。可使用目前結果，或等待品名重讀。`);
                 } else {
@@ -416,25 +444,28 @@
                 }
                 waitForWorker(18_000);
               }
-              if (type === 'result') resolve(text);
+              if (type === 'result') resolve({ text, engine });
               if (type === 'error') failed(workerError);
               if (type === 'progress' && partial === undefined) {
-                message(enhanced ? '正在辨識發票文字…' : `備用引擎正在辨識…${Math.round(progress * 100)}%`);
+                message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `備用引擎正在辨識…${Math.round(progress * 100)}%`);
                 waitForWorker(35_000);
               }
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
-            waitForWorker(enhanced ? 45_000 : 30_000);
-            worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null });
+            waitForWorker({ small: 45_000, tiny: 25_000, backup: 30_000 }[engine]);
+            worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
+              ...(enhanced ? { modelSize: engine } : {}) });
           } catch {
             failed(workerError);
           }
         };
-        start(!!sourcePhoto);
+        start(sourcePhoto ? 'small' : 'backup');
       });
       if (current.cancelled) return;
-      $('receiptRawText').value = text.slice(0, 30_000);
+      const text = result.text.slice(0, 30_000);
+      $('receiptRawText').value = text;
       const rows = ReceiptCore.parseText(text);
+      showResultSource({ engine: result.engine, text: $('receiptRawText').value, needsReview: needsOCRReview(text, rows) });
       $('receiptRows').replaceChildren();
       showStage('text');
       if (!rows.length) {
@@ -492,6 +523,7 @@
     $('receiptPreview').removeAttribute('src');
     $('receiptRows').replaceChildren();
     $('receiptRawText').value = '';
+    showResultSource();
     $('receiptFile').value = '';
     setBusy(false);
     message(saved ? '已結束這次匯入，發票附件仍可在下方查看。' : '已放棄這次匯入，可重新選取發票。');
@@ -543,7 +575,6 @@
     $('receiptFile').addEventListener('change', chooseFile);
     $('receiptCamera').addEventListener('change', chooseFile);
     $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());
-    const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
     $('receiptEngineField').hidden = !isIPhone;
     $('receiptEngine').value = isIPhone ? 'live-text' : 'paddle';
     $('receiptEngine').addEventListener('change', setEngine);
@@ -565,6 +596,12 @@
     $('receiptSelectAll').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = true; }));
     $('receiptSelectNone').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = false; }));
     $('receiptParseText').addEventListener('click', () => {
+      if (lastResult?.needsReview && lastResult.text === $('receiptRawText').value) {
+        return app.dialog('請先核對辨識結果', '<p>偵測到品名或金額可能有誤。可先在照片旁校對文字，再整理成明細。</p>', [
+          { label: '返回校對', onClick: app.closeDialog },
+          { label: '我已核對，繼續整理', className: 'solid', onClick: () => { app.closeDialog(); parseEditedText(); } }
+        ]);
+      }
       if ($('receiptRows').children.length) {
         return app.dialog('重新整理明細', '<p>這會以原始文字取代目前尚未匯入的明細。</p>', [
           { label: '取消', onClick: app.closeDialog },

@@ -244,6 +244,8 @@
   function receiptLines(text) {
     return String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
       original.normalize('NFKC').trim()
+        .replace(/ {2,}([一二三四五六七八九]) {2,}(?=\$?\d+(?:[.,]\d+)?(?:\s|T|$))/gi,
+          (_, digit) => '  ' + ('一二三四五六七八九'.indexOf(digit) + 1) + '  ')
         .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '')
         .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
         .replace(/^[*+&]\d{1,4}\s+(?=[\p{L}])/u, '')
