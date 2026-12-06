@@ -98,30 +98,31 @@ test('櫃子沿用收納位置，移動物品與改名可保存，新增時帶�
   assert.equal($('inventoryItems').hidden, true);
   assert.equal($('cabinetPanel').hidden, false);
   assert.equal($('cabinetTitle').textContent, '冰箱');
-  assert.equal($('cabinetBody').dataset.style, 'fridge');
+  assert.equal($('cabinetBody').querySelector('[data-container=legacy]').dataset.style, 'fridge');
   assert.equal($('cabinetBody').querySelector('[data-shelf] [data-cabinet-item]').dataset.cabinetItem, 'a');
 
-  $('cabinetSettings').click();
+  $('cabinetBody').querySelector('[data-configure-container=legacy]').click();
   $('cabinetName').value = '廚房冰箱';
   $('cabinetStyle').value = 'wood';
   $('modalActions').lastElementChild.click();
   assert.equal($('cabinetTitle').textContent, '廚房冰箱');
-  assert.equal($('cabinetBody').dataset.style, 'wood');
+  assert.equal($('cabinetBody').querySelector('[data-container=legacy]').dataset.style, 'wood');
   const settings = JSON.parse(window.localStorage.getItem('daily_pantry_cabinet_settings_v1'));
   assert.deepEqual(settings, [['冰箱', { name: '廚房冰箱', style: 'wood' }]]);
   let move = $('cabinetBody').querySelector('[data-move-item]');
   move.click();
   $('moveCabinetLocation').value = '廚房';
-  $('moveCabinetShelf').value = '2';
+  $('moveCabinetLocation').dispatchEvent(new window.Event('change'));
   $('modalActions').lastElementChild.click();
 
   const records = JSON.parse(window.localStorage.getItem('daily_pantry_wireframe_v1'));
   const item = records.find(item => item.id === 'a');
   assert.equal(item.location, '廚房');
-  assert.equal(item.cabinetShelf, 2);
+  assert.equal(item.cabinetShelf, 0);
+  assert.equal(item.cabinetContainer, '');
   assert.equal(item.qty, 9);
   assert.equal($('cabinetTitle').textContent, '廚房');
-  assert.equal($('cabinetBody').querySelector('[data-shelf="2"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  assert.equal($('cabinetBody').querySelector('[data-style="direct"] [data-cabinet-item]').dataset.cabinetItem, 'a');
   $('inventoryScreen').querySelector('[data-view="add"]').click();
   assert.equal($('itemLocation').value, '廚房');
   assert.match(Array.from($('itemLocation').options).find(o => o.value === '冰箱').textContent, /廚房冰箱/);
@@ -152,8 +153,53 @@ test('櫃子支援指標拖曳換層，也可從相鄰櫃子箭頭切換', t => 
   assert.equal($('cabinetBody').querySelector('[data-shelf="1"] [data-cabinet-item]').dataset.cabinetItem, 'a');
   dragTo($('cabinetNext'));
   assert.equal($('cabinetTitle').textContent, '冷凍庫');
-  assert.equal($('cabinetBody').querySelector('[data-shelf="0"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  assert.equal($('cabinetBody').querySelector('[data-style="direct"] [data-cabinet-item]').dataset.cabinetItem, 'a');
   $('inventoryViewToggle').click();
   assert.equal($('locationFilter').value, '冷凍庫');
   assert.match($('inventoryItems').textContent, /牛奶/);
+});
+
+test('同一廚房可同時有抽屜、收納盒和直接放置的物品，並可備份還原', async t => {
+  const { window, document, $ } = setup(t);
+  document.querySelector('[data-nav="inventory"]').click();
+  $('locationFilter').value = '廚房';
+  $('inventoryViewToggle').click();
+  assert.equal($('cabinetBody').querySelector('[data-style="direct"] [data-cabinet-item]').dataset.cabinetItem, 'b');
+  for (const [name, style] of [['餐具抽屜', 'drawer'], ['備品盒', 'box']]) {
+    $('addCabinet').click();
+    $('cabinetName').value = name;
+    $('cabinetStyle').value = style;
+    $('modalActions').lastElementChild.click();
+  }
+  assert.equal($('cabinetBody').querySelectorAll('.storage-container').length, 3);
+  const zone = $('cabinetBody').querySelector('[data-style="drawer"]');
+  $('cabinetBody').querySelector('[data-move-item="b"]').click();
+  $('moveCabinetContainer').value = zone.dataset.container;
+  $('moveCabinetContainer').dispatchEvent(new window.Event('change'));
+  $('modalActions').lastElementChild.click();
+  assert.equal($('cabinetBody').querySelector('[data-style="drawer"] [data-cabinet-item]').dataset.cabinetItem, 'b');
+  const saved = JSON.parse(window.localStorage.getItem('daily_pantry_wireframe_v1')).find(item => item.id === 'b');
+  assert.equal(saved.location, '廚房');
+  assert.equal(saved.cabinetContainer, zone.dataset.container);
+  document.querySelector('#inventoryScreen [data-view="add"]').click();
+  assert.equal($('itemLocation').value, '廚房');
+  assert.deepEqual([...$('itemContainer').options].map(option => option.textContent), ['直接放在此處', '餐具抽屜', '備品盒']);
+  $('itemName').value = '湯匙';
+  $('itemContainer').value = zone.dataset.container;
+  $('itemForm').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  assert.match($('cabinetBody').querySelector('[data-style="drawer"]').textContent, /湯匙/);
+
+  let exported;
+  window.Blob = class { constructor(parts) { exported = parts.join(''); } };
+  window.URL.createObjectURL = () => 'blob:test';
+  window.URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = () => {};
+  $('exportData').click();
+  const backup = JSON.parse(exported);
+  assert.equal(backup.cabinets.find(([id]) => id === zone.dataset.container)[1].place, '廚房');
+  Object.defineProperty($('importFile'), 'files', { value: [{ text: async () => exported }] });
+  $('importFile').dispatchEvent(new window.Event('change'));
+  await new Promise(resolve => setImmediate(resolve));
+  $('modalActions').lastElementChild.click();
+  assert.match($('cabinetBody').querySelector('[data-style="drawer"]').textContent, /湯匙/);
 });

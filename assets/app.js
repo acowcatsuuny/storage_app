@@ -105,7 +105,7 @@ function createCategory(){
   $('newCategoryName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('modalActions').lastElementChild.click()}});
 }
 const CABINET_KEY = 'daily_pantry_cabinet_settings_v1';
-const CABINET_STYLES = { fridge: '冰箱', wood: '木層架', cupboard: '收納櫃' };
+const CABINET_STYLES = { fridge: '冰箱', wood: '木層架', cupboard: '收納櫃', drawer: '抽屜', box: '收納盒', table: '桌面' };
 const SHELF_LABELS = ['上層', '中層', '下層'];
 let cabinetSettings = readCabinetSettings(load(CABINET_KEY, []));
 let cabinetBaseline = storedValue(CABINET_KEY);
@@ -119,7 +119,7 @@ function readCabinetSettings(value) {
     const [location, setting] = entry;
     if (typeof location !== 'string' || typeof setting?.name !== 'string' || !Object.hasOwn(CABINET_STYLES, setting.style)) continue;
     const name = setting.name.trim().slice(0, 32);
-    if (name) settings.set(location, { name, style: setting.style });
+    if (name) settings.set(location, { name, style: setting.style, ...(typeof setting.place === 'string' && location.startsWith('container:') ? { place: setting.place } : {}) });
   }
   return settings;
 }
@@ -136,6 +136,7 @@ function updateLocationSelect(wanted){
   const select=$('itemLocation');const value=wanted??select.value;
   select.innerHTML='<option value="">未設定位置</option>'+allLocations().map(c=>`<option value="${safe(c)}">${safe(locationLabel(c))}</option>`).join('');
   if(value&&allLocations().includes(value))select.value=value;
+  updateItemContainer();
 }
 function updateLocationFilter(){
   const select=$('locationFilter');const value=select.value;
@@ -184,8 +185,8 @@ function shoppingGroups() {
 
 function status(i){if(Number(i.qty)===0)return ['已用完','out'];if(days(i.expiry)<0)return ['已過期','expired'];if(low(i))return ['需要補貨','low'];if(near(i))return ['即將到期','low'];return ['庫存正常','']}
 function get(id){return stock.find(i=>String(i.id)===String(id))}
-function nav(destination){if(page==='add'&&destination!=='add'){BarcodeLookup.cancel();if(scanState)closeDialog()}if(destination==='add'){editId=null;resetForm();if(page==='inventory'&&inventoryCabinets)updateLocationSelect(cabinetLocation)}if(destination==='detail'&&!get(selected)){destination='inventory'}if(destination==='shop'&&page!=='shop')lastPage=page;page=destination;if(destination==='receipt')ReceiptFeature.refresh();if(destination==='shop'){$('backFromShop').textContent='← 返回'+({home:'重要物品',inventory:'庫存清單',detail:'物品資訊',backup:'資料備份'}[lastPage]||'重要物品')};document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('show',s.id===destination+'Screen'));document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===destination));const titles={home:['重要物品','常用與即將需要補貨的物品，一眼掌握。'],inventory:[inventoryCabinets?'櫃子視圖':'庫存清單','你擁有的日用品與剩餘數量。'],detail:['物品資訊','查看商品細節、更新數量與期限。'],add:[editId?'編輯物品':'新增物品','新增庫存資訊，從此不再忘記。'],shop:['購物清單','低庫存自動提醒，補貨更有效率。'],backup:['資料備份','保留資料，換裝置也能延續使用。'],receipt:['發票匯入','辨識明細、核對後批次加入庫存。']};$('pageTitle').textContent=titles[destination][0];$('pageSubtitle').textContent=titles[destination][1];render();window.scrollTo({top:0,behavior:'instant'})}
-function row(i){const st=status(i);return `<article class="item ${Number(i.qty)===0?'is-out':low(i)?'is-low':''}"><div class="item-upper"><button class="favorite ${i.favorite?'on':''}" title="${i.favorite?'取消重要物品':'標為重要物品'}" aria-label="${i.favorite?'取消重要物品':'標為重要物品'}：${safe(i.name)}" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★':'☆'}</button><div class="item-name"><div class="item-title">${emojiHtml(i)}${safe(i.name)}</div><div class="item-sub">${safe(i.category)} · ${safe(locationLabel(i.location))}</div></div><button class="small-btn" data-action="detail" data-id="${safe(i.id)}">物品資訊 ›</button></div><div class="item-bottom"><span class="status ${st[1]}">${st[0]}${near(i)?' · '+(days(i.expiry)<0?'過期':'剩 '+days(i.expiry)+' 天'):''}</span><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" aria-label="減少 ${safe(i.name)} 數量" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${Number(i.qty)}</span><button data-action="plus" data-id="${safe(i.id)}" aria-label="增加 ${safe(i.name)} 數量">＋</button></div></div><div class="link-row"><button class="small-btn" data-action="shop-item" data-id="${safe(i.id)}">＋ 加入購物清單</button></div></article>`}
+function nav(destination){if(page==='add'&&destination!=='add'){BarcodeLookup.cancel();if(scanState)closeDialog()}if(destination==='add'){editId=null;resetForm();if(page==='inventory'&&inventoryCabinets)updateLocationSelect(cabinetLocation)}if(destination==='detail'&&!get(selected)){destination='inventory'}if(destination==='shop'&&page!=='shop')lastPage=page;page=destination;if(destination==='receipt')ReceiptFeature.refresh();if(destination==='shop'){$('backFromShop').textContent='← 返回'+({home:'重要物品',inventory:'庫存清單',detail:'物品資訊',backup:'資料備份'}[lastPage]||'重要物品')};document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('show',s.id===destination+'Screen'));document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===destination));const titles={home:['重要物品','常用與即將需要補貨的物品，一眼掌握。'],inventory:[inventoryCabinets?'收納視圖':'庫存清單','你擁有的日用品與剩餘數量。'],detail:['物品資訊','查看商品細節、更新數量與期限。'],add:[editId?'編輯物品':'新增物品','新增庫存資訊，從此不再忘記。'],shop:['購物清單','低庫存自動提醒，補貨更有效率。'],backup:['資料備份','保留資料，換裝置也能延續使用。'],receipt:['發票匯入','辨識明細、核對後批次加入庫存。']};$('pageTitle').textContent=titles[destination][0];$('pageSubtitle').textContent=titles[destination][1];render();window.scrollTo({top:0,behavior:'instant'})}
+function row(i){const st=status(i);return `<article class="item ${Number(i.qty)===0?'is-out':low(i)?'is-low':''}"><div class="item-upper"><button class="favorite ${i.favorite?'on':''}" title="${i.favorite?'取消重要物品':'標為重要物品'}" aria-label="${i.favorite?'取消重要物品':'標為重要物品'}：${safe(i.name)}" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★':'☆'}</button><div class="item-name"><div class="item-title">${emojiHtml(i)}${safe(i.name)}</div><div class="item-sub">${safe(i.category)} · ${safe(itemPlaceLabel(i))}</div></div><button class="small-btn" data-action="detail" data-id="${safe(i.id)}">物品資訊 ›</button></div><div class="item-bottom"><span class="status ${st[1]}">${st[0]}${near(i)?' · '+(days(i.expiry)<0?'過期':'剩 '+days(i.expiry)+' 天'):''}</span><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" aria-label="減少 ${safe(i.name)} 數量" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${Number(i.qty)}</span><button data-action="plus" data-id="${safe(i.id)}" aria-label="增加 ${safe(i.name)} 數量">＋</button></div></div><div class="link-row"><button class="small-btn" data-action="shop-item" data-id="${safe(i.id)}">＋ 加入購物清單</button></div></article>`}
 function cabinetPlaces() {
   return [...allLocations(), ''];
 }
@@ -195,6 +196,50 @@ function adjacentCabinet(step) {
   const index = places.indexOf(cabinetLocation);
   return places[(index + step + places.length) % places.length];
 }
+
+const dedicatedLocations = ['冰箱', '冷凍庫', '儲物櫃'];
+
+function containersAt(place) {
+  const containers = [{ id: '', name: '直接放在此處', style: 'direct' }];
+  const legacy = cabinetSettings.get(place);
+  if (legacy || dedicatedLocations.includes(place) ||
+      stock.some(item => (item.location || '') === place && containerOf(item) === 'legacy')) {
+    containers.push({ id: 'legacy', name: legacy?.name || place || '原有層架', style: cabinetStyle(place) });
+  }
+  for (const [id, setting] of cabinetSettings) {
+    if (setting.place === place) containers.push({ id, ...setting });
+  }
+  return containers;
+}
+
+function containerOf(item) {
+  const place = item.location || '';
+  const id = item.cabinetContainer;
+  if (id === undefined) {
+    return Number.isInteger(item.cabinetShelf) || cabinetSettings.has(place) || dedicatedLocations.includes(place) ? 'legacy' : '';
+  }
+  return id === 'legacy' || (id && cabinetSettings.get(id)?.place === place) ? id : '';
+}
+
+function containerOptions(containers) {
+  return containers.map(container => `<option value="${safe(container.id)}">${safe(container.name)}</option>`).join('');
+}
+
+function updateItemContainer(wanted = '') {
+  const containers = containersAt($('itemLocation').value);
+  const select = $('itemContainer');
+  select.innerHTML = containerOptions(containers);
+  if (containers.some(container => container.id === wanted)) select.value = wanted;
+  $('itemContainerField').hidden = containers.length < 2;
+}
+
+function itemPlaceLabel(item) {
+  const label = locationLabel(item.location);
+  const container = cabinetSettings.get(containerOf(item));
+  return container?.place === (item.location || '') ? label + ' · ' + container.name : label;
+}
+
+const hasShelves = style => ['fridge', 'wood', 'cupboard'].includes(style);
 
 function itemShelf(item) {
   return SHELF_LABELS[item.cabinetShelf] && Number.isInteger(item.cabinetShelf) ? item.cabinetShelf : 0;
@@ -230,17 +275,23 @@ function renderCabinet(filtered) {
   const visible = filtered.filter(item => (item.location || '') === cabinetLocation);
   $('cabinetTitle').textContent = locationLabel(cabinetLocation);
   $('cabinetCount').textContent = `${visible.length} 項物品`;
-  $('cabinetSettings').hidden = !cabinetLocation;
-  $('cabinetPrevious').setAttribute('aria-label', '上一個櫃子：' + locationLabel(adjacentCabinet(-1)));
-  $('cabinetNext').setAttribute('aria-label', '下一個櫃子：' + locationLabel(adjacentCabinet(1)));
-  const body = $('cabinetBody');
-  body.dataset.style = cabinetStyle(cabinetLocation);
-  body.innerHTML = SHELF_LABELS.map((label, shelf) => {
-    const items = visible.filter(item => itemShelf(item) === shelf);
-    return `<section class="cabinet-shelf" data-shelf="${shelf}">
-      <h4>${label}</h4><div class="cabinet-items">
-      ${items.length ? items.map(cabinetItem).join('') : '<span class="tiny cabinet-empty">目前沒有物品</span>'}
-      </div></section>`;
+  $('addCabinet').hidden = !cabinetLocation;
+  $('cabinetPrevious').setAttribute('aria-label', '上一個位置：' + locationLabel(adjacentCabinet(-1)));
+  $('cabinetNext').setAttribute('aria-label', '下一個位置：' + locationLabel(adjacentCabinet(1)));
+  $('cabinetBody').innerHTML = containersAt(cabinetLocation).map(container => {
+    const placed = visible.filter(item => containerOf(item) === container.id);
+    const layers = hasShelves(container.style) ? SHELF_LABELS : [''];
+    return `<section class="storage-container" data-container="${safe(container.id)}" data-style="${safe(container.style)}">
+      <div class="storage-container-heading"><h4>${safe(container.name)}</h4>${container.id
+        ? `<button class="small-btn" type="button" data-configure-container="${safe(container.id)}" aria-label="設定 ${safe(container.name)}">設定</button>` : ''}</div>
+      ${layers.map((label, shelf) => {
+        const items = layers.length === 1 ? placed : placed.filter(item => itemShelf(item) === shelf);
+        return `<div class="cabinet-shelf" data-shelf="${shelf}">
+          ${label ? `<h5>${label}</h5>` : ''}<div class="cabinet-items">
+          ${items.length ? items.map(cabinetItem).join('') : '<span class="tiny cabinet-empty">目前沒有物品</span>'}
+          </div></div>`;
+      }).join('')}
+    </section>`;
   }).join('');
 }
 
@@ -259,49 +310,55 @@ function showInventoryView(cabinets) {
   }
   $('inventoryItems').hidden = $('listLocationFilter').hidden = inventoryCabinets;
   $('cabinetPanel').hidden = !inventoryCabinets;
-  $('inventoryHeading').textContent = $('pageTitle').textContent = inventoryCabinets ? '櫃子視圖' : '庫存清單';
-  $('inventoryViewToggle').textContent = inventoryCabinets ? '庫存清單' : '櫃子視圖';
+  $('inventoryHeading').textContent = $('pageTitle').textContent = inventoryCabinets ? '收納視圖' : '庫存清單';
+  $('inventoryViewToggle').textContent = inventoryCabinets ? '庫存清單' : '收納視圖';
 }
 
-function configureCabinet() {
-  const location = cabinetLocation;
-  dialog('櫃子設定', `
-    <label for="cabinetName">櫃子名稱</label><input id="cabinetName" maxlength="32" value="${safe(locationLabel(location))}">
-    <label for="cabinetStyle">外觀</label><select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
-      `<option value="${key}" ${key === cabinetStyle(location) ? 'selected' : ''}>${label}</option>`).join('')}</select>
+function configureCabinet(id) {
+  const place = cabinetLocation;
+  const current = containersAt(place).find(container => container.id === id);
+  if (!place || id === '' || (id && !current)) return;
+  dialog(current ? '收納容器設定' : '新增收納容器', `
+    <label for="cabinetName">容器名稱</label><input id="cabinetName" maxlength="32" value="${safe(current?.name)}">
+    <label for="cabinetStyle">類型</label><select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
+      `<option value="${key}" ${key === (current?.style || 'cupboard') ? 'selected' : ''}>${label}</option>`).join('')}</select>
     <p id="cabinetSettingsError" role="alert"></p>`, [
     { label: '取消', onClick: closeDialog },
-    { label: '儲存設定', className: 'solid', onClick: () => {
+    { label: '儲存', className: 'solid', onClick: () => {
       const name = $('cabinetName').value.trim().replace(/\s+/g, ' ');
       const style = $('cabinetStyle').value;
       const error = $('cabinetSettingsError');
-      if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入櫃子名稱並選擇外觀。'; return; }
-      if (cabinetPlaces().some(place => place !== location && [place, locationLabel(place)].some(label => label.toLowerCase() === name.toLowerCase()))) {
-        error.textContent = '已有同名的櫃子，請換一個名稱。'; return;
+      if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入名稱並選擇類型。'; return; }
+      if (containersAt(place).some(container => container.id !== id && container.name.toLowerCase() === name.toLowerCase())) {
+        error.textContent = '這個位置已有同名的收納容器。'; return;
       }
-      const next = new Map(cabinetSettings).set(location, { name, style });
+      const key = id === 'legacy' ? place : id || 'container:' + crypto.randomUUID();
+      const next = new Map(cabinetSettings).set(key, { name, style, ...(id === 'legacy' ? {} : { place }) });
       const json = JSON.stringify([...next]);
       try {
         if (localStorage.getItem(CABINET_KEY) !== cabinetBaseline) {
-          error.textContent = '另一個頁面已更新櫃子設定，請先重新整理。'; return;
+          error.textContent = '另一個頁面已更新收納設定，請先重新整理。'; return;
         }
         localStorage.setItem(CABINET_KEY, json);
-      } catch { error.textContent = '無法儲存櫃子設定，請確認瀏覽器儲存空間。'; return; }
+      } catch { error.textContent = '無法儲存收納設定，請確認瀏覽器儲存空間。'; return; }
       cabinetSettings = next;
       cabinetBaseline = json;
       closeDialog();
       render();
-      notify('已儲存櫃子設定');
+      notify('已儲存收納容器');
     }}
   ]);
   $('cabinetName').focus();
 }
 
-function moveCabinetItem(id, location, shelf) {
+function moveCabinetItem(id, location, containerId, shelf) {
   const item = get(id);
   if (!item || !cabinetPlaces().includes(location) || !Number.isInteger(shelf) || !SHELF_LABELS[shelf]) return;
-  if ((item.location || '') === location && itemShelf(item) === shelf) return;
-  const updated = stock.map(entry => entry === item ? { ...entry, location, cabinetShelf: shelf } : entry);
+  const container = containersAt(location).find(entry => entry.id === containerId);
+  if (!container) return;
+  if (!hasShelves(container.style)) shelf = 0;
+  if ((item.location || '') === location && containerOf(item) === containerId && itemShelf(item) === shelf) return;
+  const updated = stock.map(entry => entry === item ? { ...entry, location, cabinetContainer: containerId, cabinetShelf: shelf } : entry);
   try {
     if (localStorage.getItem(KEY) !== stockBaseline) {
       notify('另一個頁面已更新庫存，請先重新整理'); return;
@@ -313,26 +370,42 @@ function moveCabinetItem(id, location, shelf) {
   stock = updated;
   cabinetLocation = location;
   render();
-  notify('已移動到「' + locationLabel(location) + '」' + SHELF_LABELS[shelf]);
+  notify('已移動到「' + locationLabel(location) + '」' + (containerId ? container.name : ''));
 }
 
 function chooseCabinetDestination(id) {
   const item = get(id);
   if (!item) return;
   dialog('移動「' + item.name + '」', `
-    <label for="moveCabinetLocation">櫃子</label><select id="moveCabinetLocation">${cabinetPlaces().map(location =>
+    <label for="moveCabinetLocation">位置</label><select id="moveCabinetLocation">${cabinetPlaces().map(location =>
       `<option value="${safe(location)}" ${(item.location || '') === location ? 'selected' : ''}>${safe(locationLabel(location))}</option>`).join('')}</select>
-    <label for="moveCabinetShelf">層架</label><select id="moveCabinetShelf">${SHELF_LABELS.map((label, shelf) =>
-      `<option value="${shelf}" ${itemShelf(item) === shelf ? 'selected' : ''}>${label}</option>`).join('')}</select>`, [
+    <label for="moveCabinetContainer">收納容器</label><select id="moveCabinetContainer"></select>
+    <div id="moveCabinetShelfField"><label for="moveCabinetShelf">層架</label><select id="moveCabinetShelf">${SHELF_LABELS.map((label, shelf) =>
+      `<option value="${shelf}" ${itemShelf(item) === shelf ? 'selected' : ''}>${label}</option>`).join('')}</select></div>`, [
     { label: '取消', onClick: closeDialog },
     { label: '確認移動', className: 'solid', onClick: () => {
       const location = $('moveCabinetLocation').value;
       const shelf = Number($('moveCabinetShelf').value);
+      const container = $('moveCabinetContainer').value;
       closeDialog();
-      moveCabinetItem(id, location, shelf);
+      moveCabinetItem(id, location, container, shelf);
     }}
   ]);
-  $('moveCabinetLocation').focus();
+  const place = $('moveCabinetLocation');
+  const container = $('moveCabinetContainer');
+  function updateLayers() {
+    const selected = containersAt(place.value).find(entry => entry.id === container.value);
+    $('moveCabinetShelfField').hidden = !hasShelves(selected?.style);
+  }
+  function updateContainers(wanted = '') {
+    container.innerHTML = containerOptions(containersAt(place.value));
+    container.value = wanted;
+    updateLayers();
+  }
+  place.addEventListener('change', () => { $('moveCabinetShelf').value = '0'; updateContainers(); });
+  container.addEventListener('change', updateLayers);
+  updateContainers(containerOf(item));
+  place.focus();
 }
 
 let cabinetDrag;
@@ -359,7 +432,7 @@ cabinetPanel.addEventListener('pointermove', event => {
   drag.preview.style.left = event.clientX + 'px';
   drag.preview.style.top = event.clientY + 'px';
   drag.target?.classList.remove('cabinet-drop-target');
-  drag.target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-shelf],[data-cabinet-step]');
+  drag.target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-shelf],[data-container],[data-cabinet-step]');
   drag.target?.classList.add('cabinet-drop-target');
 });
 function finishCabinetDrag(event) {
@@ -371,9 +444,10 @@ function finishCabinetDrag(event) {
   drag.preview.remove();
   drag.target?.classList.remove('cabinet-drop-target');
   if (event.type !== 'pointerup') return;
-  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-shelf],[data-cabinet-step]');
-  if (target?.dataset.shelf !== undefined) moveCabinetItem(drag.id, cabinetLocation, Number(target.dataset.shelf));
-  else if (target?.dataset.cabinetStep) moveCabinetItem(drag.id, adjacentCabinet(Number(target.dataset.cabinetStep)), 0);
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-shelf],[data-container],[data-cabinet-step]');
+  const container = target?.closest('[data-container]');
+  if (container) moveCabinetItem(drag.id, cabinetLocation, container.dataset.container, Number(target.dataset.shelf || 0));
+  else if (target?.dataset.cabinetStep) moveCabinetItem(drag.id, adjacentCabinet(Number(target.dataset.cabinetStep)), '', 0);
 }
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) cabinetPanel.addEventListener(event, finishCabinetDrag);
 cabinetPanel.addEventListener('click', event => {
@@ -385,6 +459,8 @@ cabinetPanel.addEventListener('click', event => {
   }
   skipDragClick = false;
   if (grip) chooseCabinetDestination(grip.dataset.moveItem);
+  const settings = event.target.closest('[data-configure-container]');
+  if (settings) configureCabinet(settings.dataset.configureContainer);
 });
 for (const button of cabinetPanel.querySelectorAll('[data-cabinet-step]')) {
   button.addEventListener('click', event => {
@@ -394,8 +470,8 @@ for (const button of cabinetPanel.querySelectorAll('[data-cabinet-step]')) {
   });
 }
 $('inventoryViewToggle').addEventListener('click', toggleInventoryView);
-$('cabinetSettings').addEventListener('click', configureCabinet);
-$('addCabinet').addEventListener('click', () => createLocation(location => { cabinetLocation = location; }));
+$('addCabinet').addEventListener('click', () => configureCabinet());
+$('addStoragePlace').addEventListener('click', () => createLocation(location => { cabinetLocation = location; }));
 
 function render(){
 const showingExpiry = page === 'inventory' && statusFilter === 'expiry';
@@ -413,7 +489,7 @@ const query = $('searchInput').value.trim().toLowerCase();
 const location = $('locationFilter').value;
 const filtered = stock.filter(item => (filter === '全部' || item.category === filter) &&
   (statusFilter !== 'expiry' || near(item)) &&
-  [item.name, item.location, locationLabel(item.location), item.barcode].join(' ').toLowerCase().includes(query));
+  [item.name, item.location, itemPlaceLabel(item), item.barcode].join(' ').toLowerCase().includes(query));
 $('statusFilterBadge').innerHTML = statusFilter === 'expiry' ? '<button class="chip current status-filter-badge" data-action="clear-status-filter">到期提醒 ✕</button>' : '';
 if (page === 'inventory' && inventoryCabinets) renderCabinet(filtered);
 else {
@@ -518,7 +594,7 @@ function removePhoto(item) {
   ]);
 }
 
-function detail(i){const st=status(i);$('detailContent').innerHTML=`<div class="detail"><div class="tiny">${safe(i.category)} · ${safe(locationLabel(i.location))}</div><div class="big-name">${emojiHtml(i)}${safe(i.name)}</div><div style="margin-top:7px"><span class="status ${st[1]}">${st[0]}</span></div><div class="detail-data"><div><div class="label">到期日期</div><div class="value">${safe(i.expiry||'未設定')}</div></div><div><div class="label">商品價格</div><div class="value">${i.price!==''&&i.price!=null?'NT$ '+Number(i.price):'未設定'}</div></div><div><div class="label">目標存量</div><div class="value">${Number(i.target)}</div></div><div><div class="label">商品條碼</div><div class="value" style="font-size:12px;word-break:break-word">${safe(i.barcode||'未設定')}</div></div></div>${BarcodeLookup.sourceHTML(i.productSource)}${detailPhoto(i)}${i.receiptId?`<button class="action line btn-wide" type="button" data-action="receipt-view" data-id="${safe(i.receiptId)}">查看購買發票</button>`:''}</div><div class="detail-qty"><div><strong>目前庫存</strong><div class="tiny">點選－或＋更新數量</div></div><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${i.qty}</span><button data-action="plus" data-id="${safe(i.id)}">＋</button></div></div><div class="tiny" style="margin:0 0 8px;font-weight:750">物品管理</div><div class="stack"><button class="action solid" data-action="edit" data-id="${safe(i.id)}">✎ 編輯物品資訊</button><button class="action" data-action="shop-item" data-id="${safe(i.id)}">加入購物清單</button></div><div class="stack" style="margin-top:9px"><button class="action line" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★ 取消重要標記':'☆ 標記重要'}</button><button class="action danger" data-action="delete" data-id="${safe(i.id)}">🗑 刪除物品</button></div>${inventoryHistory(i)}`}
+function detail(i){const st=status(i);$('detailContent').innerHTML=`<div class="detail"><div class="tiny">${safe(i.category)} · ${safe(itemPlaceLabel(i))}</div><div class="big-name">${emojiHtml(i)}${safe(i.name)}</div><div style="margin-top:7px"><span class="status ${st[1]}">${st[0]}</span></div><div class="detail-data"><div><div class="label">到期日期</div><div class="value">${safe(i.expiry||'未設定')}</div></div><div><div class="label">商品價格</div><div class="value">${i.price!==''&&i.price!=null?'NT$ '+Number(i.price):'未設定'}</div></div><div><div class="label">目標存量</div><div class="value">${Number(i.target)}</div></div><div><div class="label">商品條碼</div><div class="value" style="font-size:12px;word-break:break-word">${safe(i.barcode||'未設定')}</div></div></div>${BarcodeLookup.sourceHTML(i.productSource)}${detailPhoto(i)}${i.receiptId?`<button class="action line btn-wide" type="button" data-action="receipt-view" data-id="${safe(i.receiptId)}">查看購買發票</button>`:''}</div><div class="detail-qty"><div><strong>目前庫存</strong><div class="tiny">點選－或＋更新數量</div></div><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${i.qty}</span><button data-action="plus" data-id="${safe(i.id)}">＋</button></div></div><div class="tiny" style="margin:0 0 8px;font-weight:750">物品管理</div><div class="stack"><button class="action solid" data-action="edit" data-id="${safe(i.id)}">✎ 編輯物品資訊</button><button class="action" data-action="shop-item" data-id="${safe(i.id)}">加入購物清單</button></div><div class="stack" style="margin-top:9px"><button class="action line" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★ 取消重要標記':'☆ 標記重要'}</button><button class="action danger" data-action="delete" data-id="${safe(i.id)}">🗑 刪除物品</button></div>${inventoryHistory(i)}`}
 let dismissedNameMatch = '';
 const comparableName = name => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -552,6 +628,7 @@ function applyNameMatch() {
   if (!item || comparableName(item.name) !== comparableName($('itemName').value)) return updateNameMatch();
   updateCategorySelect(item.category);
   updateLocationSelect(item.location || '');
+  updateItemContainer(containerOf(item));
   $('itemTarget').value = item.target ?? 2;
   $('itemBarcode').value = item.barcode ?? '';
   $('itemShopUrl').value = item.url ?? '';
@@ -564,8 +641,8 @@ function applyNameMatch() {
   notify('已帶入同名物品資料');
 }
 
-function resetForm(){ dismissedNameMatch='';$('nameMatch').hidden=true;if(scanState)closeDialog();BarcodeLookup.reset();updateCategorySelect();updateLocationSelect();$('itemForm').reset();emojiTouched=false;setEmoji(defaultEmoji($('itemCategory').value,''));$('itemQty').value=1;$('itemTarget').value=2;$('itemFavorite').checked=true;formPhoto='';$('photoStatus').textContent='圖片會縮小後儲存在目前瀏覽器；可選擇不拍攝。';$('formHeading').textContent='新增物品'; }
-function edit(id){const i=get(id);if(!i)return;page='add';nav('add');editId=i.id;const fields={itemName:i.name,itemQty:i.qty,itemTarget:i.target,itemCategory:i.category,itemLocation:i.location,itemExpiry:i.expiry,itemPrice:i.price,itemBarcode:i.barcode,itemShopUrl:i.url};Object.entries(fields).forEach(([key,v])=>$(key).value=v??'');BarcodeLookup.restoreSource(i.productSource);$('itemFavorite').checked=!!i.favorite;setEmoji(emojiOf(i));emojiTouched=true;updateCategorySelect(i.category);updateLocationSelect(i.location);formPhoto=i.photo||'';$('formHeading').textContent='編輯物品';$('pageTitle').textContent='編輯物品'}
+function resetForm(){ dismissedNameMatch='';$('nameMatch').hidden=true;if(scanState)closeDialog();BarcodeLookup.reset();updateCategorySelect();updateLocationSelect();$('itemForm').reset();updateItemContainer();emojiTouched=false;setEmoji(defaultEmoji($('itemCategory').value,''));$('itemQty').value=1;$('itemTarget').value=2;$('itemFavorite').checked=true;formPhoto='';$('photoStatus').textContent='圖片會縮小後儲存在目前瀏覽器；可選擇不拍攝。';$('formHeading').textContent='新增物品'; }
+function edit(id){const i=get(id);if(!i)return;page='add';nav('add');editId=i.id;const fields={itemName:i.name,itemQty:i.qty,itemTarget:i.target,itemCategory:i.category,itemLocation:i.location,itemExpiry:i.expiry,itemPrice:i.price,itemBarcode:i.barcode,itemShopUrl:i.url};Object.entries(fields).forEach(([key,v])=>$(key).value=v??'');BarcodeLookup.restoreSource(i.productSource);$('itemFavorite').checked=!!i.favorite;setEmoji(emojiOf(i));emojiTouched=true;updateCategorySelect(i.category);updateLocationSelect(i.location);updateItemContainer(containerOf(i));formPhoto=i.photo||'';$('formHeading').textContent='編輯物品';$('pageTitle').textContent='編輯物品'}
 function dialog(title,html,buttons){$('modalTitle').textContent=title;$('modalBody').innerHTML=html;$('modalActions').innerHTML='';buttons.forEach(b=>{const el=document.createElement('button');el.className='action '+(b.className||'');el.textContent=b.label;el.onclick=b.onClick;$('modalActions').append(el)});$('modalShade').classList.remove('hidden')}
 function closeDialog(){stopScanner();$('modalShade').classList.add('hidden')}
 function remove(id){const i=get(id);if(!i)return;dialog('刪除物品',`<p>確定刪除「${safe(i.name)}」？刪除後無法復原。</p>`,[{label:'取消',onClick:closeDialog},{label:'確認刪除',className:'danger',onClick:()=>{stock=stock.filter(x=>x.id!==id);closeDialog();save();nav('inventory');notify('已刪除物品')}}])}
@@ -694,7 +771,7 @@ async function scan() {
     ]);
   }
 }
-$('addCategory').addEventListener('click',createCategory);updateCategorySelect();$('addLocation').addEventListener('click',()=>createLocation());updateLocationSelect();$('locationFilter').addEventListener('change',render);
+$('addCategory').addEventListener('click',createCategory);updateCategorySelect();$('addLocation').addEventListener('click',()=>createLocation());updateLocationSelect();$('locationFilter').addEventListener('change',render);$('itemLocation').addEventListener('change',()=>updateItemContainer());
 $('emojiChoices').innerHTML=EMOJI_OPTIONS.map(e=>`<button type="button" data-emoji="${safe(e)}" aria-label="選擇 ${safe(e)}" aria-pressed="false">${safe(e)}</button>`).join('');
 $('emojiChoices').addEventListener('click',e=>{const b=e.target.closest('[data-emoji]');if(b){emojiTouched=true;setEmoji(b.dataset.emoji)}});
 $('itemEmoji').addEventListener('input',()=>{emojiTouched=true;syncEmoji()});
@@ -704,12 +781,12 @@ $('skipNameMatch').addEventListener('click', () => { dismissNameMatch(); $('item
 $('emojiClear').addEventListener('click',()=>{emojiTouched=true;setEmoji('')});
 syncEmoji();
 $('itemPhoto').addEventListener('change',e=>{const f=e.target.files?.[0];if(!f)return;const img=new Image(),url=URL.createObjectURL(f);img.onload=()=>{const c=document.createElement('canvas');const s=Math.min(1,700/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);formPhoto=c.toDataURL('image/jpeg',.64);URL.revokeObjectURL(url);$('photoStatus').textContent=`已選取 ${f.name}，照片將隨庫存記錄儲存。`};img.onerror=()=>{$('photoStatus').textContent='無法讀取圖片，請換一張試試';URL.revokeObjectURL(url)};img.src=url});
-$('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('itemName').value.trim(),qty=Number($('itemQty').value),target=Number($('itemTarget').value);if(!name||!Number.isSafeInteger(qty)||qty<0||!Number.isSafeInteger(target)||target<0){notify('請填寫有效名稱與整數數量');return}const i={id:editId||'i'+Date.now()+Math.random().toString(36).slice(2),name,emoji:$('itemEmoji').value.trim(),qty,target,category:$('itemCategory').value,location:$('itemLocation').value.trim(),expiry:$('itemExpiry').value,price:$('itemPrice').value.trim(),barcode:$('itemBarcode').value.trim(),url:$('itemShopUrl').value.trim(),favorite:$('itemFavorite').checked,photo:formPhoto};const productSource=BarcodeLookup.selectedSource();if(productSource)i.productSource=productSource;if (editId) {
+$('itemForm').addEventListener('submit',e=>{e.preventDefault();const name=$('itemName').value.trim(),qty=Number($('itemQty').value),target=Number($('itemTarget').value);if(!name||!Number.isSafeInteger(qty)||qty<0||!Number.isSafeInteger(target)||target<0){notify('請填寫有效名稱與整數數量');return}const i={id:editId||'i'+Date.now()+Math.random().toString(36).slice(2),name,emoji:$('itemEmoji').value.trim(),qty,target,category:$('itemCategory').value,location:$('itemLocation').value.trim(),cabinetContainer:$('itemContainer').value,expiry:$('itemExpiry').value,price:$('itemPrice').value.trim(),barcode:$('itemBarcode').value.trim(),url:$('itemShopUrl').value.trim(),favorite:$('itemFavorite').checked,photo:formPhoto};const productSource=BarcodeLookup.selectedSource();if(productSource)i.productSource=productSource;if (editId) {
   const previous = get(editId);
   if (Array.isArray(previous?.history)) i.history = previous.history;
   if (previous?.shopDismissed === true) i.shopDismissed = true;
   if (previous?.receiptId) i.receiptId = previous.receiptId;
-  if (previous?.location === i.location && Number.isInteger(previous.cabinetShelf)) i.cabinetShelf = previous.cabinetShelf;
+  if (previous?.location === i.location && containerOf(previous) === i.cabinetContainer && Number.isInteger(previous.cabinetShelf)) i.cabinetShelf = previous.cabinetShelf;
   if (previous && Number(previous.qty) !== qty) recordQuantity(i, 'adjust', Number(previous.qty));
   stock = stock.map(item => item.id === editId ? i : item);
 } else {
