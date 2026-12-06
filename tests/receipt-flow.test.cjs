@@ -612,3 +612,45 @@ test('桌面與 iPhone 預設啟動 Tesseract.js，並可改用 PaddleOCR', asyn
     assert.match($('receiptResultSource').textContent, /PaddleOCR/);
   }
 });
+
+test('點陣圖可解碼但畫布拒絕繪圖時，改用圖片元素完成發票預覽', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  let closed = false;
+  const bitmap = { width: 4032, height: 3024, close() { closed = true; } };
+  w.createImageBitmap = async () => bitmap;
+  w.HTMLCanvasElement.prototype.getContext = () => ({
+    fillRect() {},
+    drawImage(source) {
+      if (source === bitmap) throw Error('畫布無法繪製此點陣圖');
+      assert(closed, '重試前應釋放第一個點陣圖');
+    }
+  });
+  w.HTMLCanvasElement.prototype.toBlob = callback => callback(new w.Blob(['crop'], { type: 'image/jpeg' }));
+  await choose('receiptCamera');
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  assert.equal($('receiptCropTools').hidden, false);
+  assert.equal(closed, true);
+  const preview = $('receiptPreview');
+  Object.defineProperties(preview, { naturalWidth: { value: 500 }, naturalHeight: { value: 1000 } });
+  const left = $('receiptCropTools').querySelector('[data-crop-edge="left"]');
+  left.value = 20;
+  left.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('receiptCropDone').click();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.match($('receiptRawText').value, /牛奶/);
+});
+
+test('畫布無法直接輸出 JPEG 資料網址時，改以 Blob 建立可儲存的 JPEG', async t => {
+  const { w, $, dom, choose } = setup();
+  t.after(() => dom.window.close());
+  w.HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
+  w.HTMLCanvasElement.prototype.toBlob = callback => callback(new w.Blob(
+    [Uint8Array.from([255, 216, 255, 0])], { type: 'image/jpeg' }
+  ));
+  await choose();
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  $('receiptSaveAttachment').click();
+  assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
+});

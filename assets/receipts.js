@@ -280,7 +280,18 @@
     return true;
   }
 
-  function attachmentImage(canvas, image) {
+  function jpegDataURL(blob) {
+    if (blob?.type !== 'image/jpeg' || blob.size > 750_000) return null;
+    return waitForPhoto(new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(ReceiptCore.isReceiptImage(reader.result) &&
+        reader.result.startsWith('data:image/jpeg;base64,/9j/') ? reader.result : null);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    }), 4_000);
+  }
+
+  async function attachmentImage(canvas, image) {
     const longest = Math.max(image.width, image.height);
     for (const limit of [2000, 1500, 1125, 840, 630, 470, 350]) {
       try {
@@ -290,47 +301,27 @@
           if (ReceiptCore.isReceiptImage(data)) return data;
         }
       } catch {
-        // 部分瀏覽器的畫布記憶體不足時會拒絕輸出，接著試較小尺寸。
+        // 部分瀏覽器會拒絕輸出，接著試較小尺寸。
       }
     }
-    throw Error('無法建立發票照片預覽，請重新選取照片。');
+    try {
+      if (typeof canvas.toBlob === 'function' && renderPhoto(canvas, image, Math.min(1, 1125 / longest))) {
+        const jpeg = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .7)), 4_000);
+        const data = await jpegDataURL(jpeg);
+        if (data) return data;
+      }
+    } catch {
+      // 若原始 JPEG 已符合附件上限，可以直接沿用。
+    }
+    return null;
   }
 
-  async function imageData(file) {
-    const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
-    if (!isImage) throw Error('請選擇圖片檔案。');
-    if (file.size > 64 * 1024 * 1024) throw Error('原始照片超過 64 MB，請選擇較小的圖片。');
-    let bitmap;
-    let url;
+  async function preparePhoto(image, file, allowOriginal = false) {
+    if (!image.width || !image.height) throw Error('無法讀取照片尺寸。');
     const canvas = document.createElement('canvas');
     try {
-      if (typeof createImageBitmap === 'function') {
-        try {
-          bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close());
-        } catch {
-          // 某些瀏覽器可用 Image 讀取點陣圖解碼器尚未支援的照片格式。
-        }
-      }
-      let image = bitmap;
-      if (!image) {
-        url = URL.createObjectURL(file);
-        image = new Image();
-        const loaded = typeof image.decode === 'function' ? null : new Promise((resolve, reject) => {
-          image.onload = resolve;
-          image.onerror = reject;
-        });
-        image.src = url;
-        try {
-          await waitForPhoto(loaded || image.decode(), 10_000);
-        } catch (error) {
-          if (error?.message?.includes('逾時')) throw error;
-          throw Error('無法讀取圖片，請改用 JPEG 或 PNG。');
-        } finally {
-          image.onload = image.onerror = null;
-        }
-      }
-      if (!image.width || !image.height) throw Error('無法讀取照片尺寸。');
-      const attachment = attachmentImage(canvas, image);
+      const attachment = await attachmentImage(canvas, image) || (allowOriginal && await jpegDataURL(file));
+      if (!attachment) return null;
       const pixels = image.width * image.height;
       let source = file;
       if (pixels > 16_000_000 || file.size > 20 * 1024 * 1024) {
@@ -342,15 +333,50 @@
         } catch {
           source = null;
         }
-        if (!source?.size) {
-          source = photoBlob(attachment);
-        }
+        if (!source?.size) source = photoBlob(attachment);
       }
       return { attachment, source };
     } finally {
       canvas.width = canvas.height = 0;
-      bitmap?.close();
-      if (url) URL.revokeObjectURL(url);
+    }
+  }
+
+  async function imageData(file) {
+    const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
+    if (!isImage) throw Error('請選擇圖片檔案。');
+    if (file.size > 64 * 1024 * 1024) throw Error('原始照片超過 64 MB，請選擇較小的圖片。');
+    if (typeof createImageBitmap === 'function') {
+      let bitmap;
+      try {
+        bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close());
+        const photo = await preparePhoto(bitmap, file);
+        if (photo) return photo;
+      } catch {
+        // 點陣圖解碼或縮圖失敗時，改用瀏覽器的圖片元素。
+      } finally {
+        bitmap?.close();
+      }
+    }
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    try {
+      const loaded = typeof image.decode === 'function' ? null : new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+      });
+      image.src = url;
+      try {
+        await waitForPhoto(loaded || image.decode(), 10_000);
+      } catch (error) {
+        if (error?.message?.includes('逾時')) throw error;
+        throw Error('無法讀取圖片，請改用 JPEG 或 PNG。');
+      }
+      const photo = await preparePhoto(image, file, true);
+      if (!photo) throw Error('無法縮小發票照片，請裁切明細範圍或改用較小的 JPEG 或 PNG。');
+      return photo;
+    } finally {
+      image.onload = image.onerror = null;
+      URL.revokeObjectURL(url);
     }
   }
 
@@ -359,17 +385,9 @@
     return new Blob([bytes], { type: 'image/jpeg' });
   }
 
-  async function croppedPhoto(file, rect) {
-    if (!rect) return file;
-    let bitmap;
+  async function encodeCrop(image, rect, width, height) {
     const canvas = document.createElement('canvas');
     try {
-      if (typeof createImageBitmap === 'function') {
-        try { bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close()); }
-        catch { /* 改用已載入的預覽照片。 */ }
-      }
-      const source = bitmap || $('receiptPreview');
-      const width = bitmap?.width || source.naturalWidth, height = bitmap?.height || source.naturalHeight;
       if (!width || !height) throw Error('照片預覽尚未載入，請稍候再辨識。');
       const x = Math.floor(width * rect.left / 100), y = Math.floor(height * rect.top / 100);
       const w = Math.ceil(width * rect.right / 100) - x, h = Math.ceil(height * rect.bottom / 100) - y;
@@ -382,14 +400,30 @@
       if (!context) throw Error('無法裁切照片，請使用整張照片重試。');
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
+      context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
       const cropped = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92)), 10_000);
       if (!cropped) throw Error('無法裁切照片，請使用整張照片重試。');
       return cropped;
     } finally {
       canvas.width = canvas.height = 0;
-      bitmap?.close();
     }
+  }
+
+  async function croppedPhoto(file, rect) {
+    if (!rect) return file;
+    if (typeof createImageBitmap === 'function') {
+      let bitmap;
+      try {
+        bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close());
+        return await encodeCrop(bitmap, rect, bitmap.width, bitmap.height);
+      } catch {
+        // 點陣圖無法解碼或繪製時，改用已載入的預覽照片。
+      } finally {
+        bitmap?.close();
+      }
+    }
+    const preview = $('receiptPreview');
+    return encodeCrop(preview, rect, preview.naturalWidth, preview.naturalHeight);
   }
 
   async function chooseFile(event) {
