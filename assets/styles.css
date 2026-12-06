@@ -94,6 +94,17 @@
 .receipt-row .field { margin-bottom: 8px; }
 .receipt-row .grid2 label { font-size: 12px; }
 .receipt-row input, .receipt-row select { margin-top: 5px; }
+.receipt-stage { min-width: 0; margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.receipt-stage legend, #receiptRowsHeading { padding: 0 4px; font-weight: 750; }
+.receipt-step-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr)); gap: 8px; margin-top: 10px; }
+.receipt-step-actions .action { white-space: normal; }
+.receipt-crop-surface { position: relative; width: fit-content; max-width: 100%; margin: 12px auto; overflow: hidden; border-radius: 12px; }
+.receipt-crop-surface .receipt-preview { margin: 0; }
+.receipt-crop-surface.is-selecting { touch-action: none; cursor: crosshair; }
+.receipt-crop-box { position: absolute; border: 2px solid white; box-shadow: 0 0 0 1000px #17251b88; pointer-events: none; }
+.receipt-crop-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.receipt-crop-sliders input { display: block; width: 100%; }
+#receiptScreen [hidden] { display: none; }
 .receipt-error { color: var(--red); font-weight: 750; }
 #receiptRawText { display: block; width: 100%; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; resize: vertical; }
 .receipt-tools { margin-top: 14px; }

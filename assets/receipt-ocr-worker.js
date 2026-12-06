@@ -15,7 +15,7 @@ async function prepareImages(image) {
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return [image];
   let bitmap;
   try {
-    const blob = await (await fetch(image)).blob();
+    const blob = image instanceof Blob ? image : await (await fetch(image)).blob();
     bitmap = await createImageBitmap(blob);
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext('2d', { willReadFrequently: true });

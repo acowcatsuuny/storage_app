@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.22.8">
+<html lang="zh-Hant" data-app-version="v1.23.0">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -58,29 +58,67 @@
 <section class="screen" id="shopScreen"><div class="shop-back-row"><button class="action line shop-back" type="button" id="backFromShop" aria-label="返回上一頁">← 返回上一頁</button></div><div class="section-heading"><h2>購物清單</h2><button class="action line" id="shareShop">分享／匯出 ↗</button></div><div class="banner">低庫存物品和已過期的「食品飲料」會自動加入。點「移除」可略過這次補貨提醒。如有需要，可從物品資訊重新加入。</div><div class="shop-manual"><input class="search" id="shopInput" placeholder="手動加入要買的物品" aria-label="購物品名"><button class="action solid" id="addShop" type="button">加入</button></div><div id="shoppingItems"></div></section>
 <section class="screen" id="receiptScreen">
   <div class="section-heading"><h2>發票匯入</h2><button class="action line" type="button" data-view="inventory">返回庫存</button></div>
-  <p class="tiny">選取明細清楚的發票照片。首次辨識需連網下載引擎與繁體中文資料，照片在此裝置處理。</p>
+  <p class="tiny">照片在此裝置處理。PaddleOCR 首次辨識需連網下載模型。</p>
   <div class="field"><label for="receiptFile">選擇發票照片或截圖</label><input id="receiptFile" type="file" accept="image/*"></div>
-  <p id="receiptMessage" class="tiny" role="status" aria-live="polite">請先選取發票照片。</p>
+  <button id="receiptTakePhoto" class="action line btn-wide" type="button">拍攝發票</button>
+  <input id="receiptCamera" type="file" accept="image/*" capture="environment" hidden>
+  <p id="receiptMessage" class="tiny" role="status" aria-live="polite">請先選取或拍攝發票照片。</p>
   <div id="receiptProgress" class="tiny hidden">可隨時停止目前的處理。</div>
   <button id="discardReceipt" class="action line btn-wide" type="button" disabled>放棄這次匯入</button>
   <div id="receiptReview" class="hidden" aria-busy="false">
-    <img id="receiptPreview" class="receipt-preview" alt="待匯入的發票照片">
+    <div id="receiptCropSurface" class="receipt-crop-surface">
+      <img id="receiptPreview" class="receipt-preview" alt="待匯入的發票照片" draggable="false">
+      <div id="receiptCropBox" class="receipt-crop-box" aria-hidden="true" hidden></div>
+    </div>
+    <button id="receiptEditCrop" class="action line btn-wide" type="button">選取辨識範圍</button>
+    <fieldset id="receiptCropTools" class="receipt-stage" hidden>
+      <legend>辨識範圍</legend>
+      <p class="tiny">在照片上從一角拖曳到另一角，框住所需明細。</p>
+      <details><summary>用滑桿調整範圍</summary>
+        <div class="receipt-crop-sliders">
+          <label>左側<input type="range" min="0" max="100" value="0" data-crop-edge="left"></label>
+          <label>右側<input type="range" min="0" max="100" value="100" data-crop-edge="right"></label>
+          <label>上側<input type="range" min="0" max="100" value="0" data-crop-edge="top"></label>
+          <label>下側<input type="range" min="0" max="100" value="100" data-crop-edge="bottom"></label>
+        </div>
+      </details>
+      <div class="receipt-step-actions">
+        <button id="receiptCropReset" class="action line" type="button">使用整張</button>
+        <button id="receiptCropDone" class="action solid" type="button">完成選區</button>
+      </div>
+    </fieldset>
+    <div class="field" id="receiptEngineField" hidden>
+      <label for="receiptEngine">辨識模組</label>
+      <select id="receiptEngine">
+        <option value="paddle">PaddleOCR</option>
+        <option value="live-text" id="receiptLiveTextOption">iPhone 原況文字</option>
+      </select>
+    </div>
     <button id="recognizeReceipt" type="button" class="action solid btn-wide">開始辨識／重新辨識</button>
-    <fieldset id="receiptFields">
-      <p class="notice">請核對品名、數量和單價，再勾選要加入的物品。</p>
+    <fieldset id="receiptTextStage" class="receipt-stage">
+      <legend>辨識結果</legend>
+      <p id="receiptLiveTextHelp" class="tiny" hidden>長按預覽照片選取並複製文字，再貼到下方。也可以在欄位的 iPhone 選單使用「掃描文字」。</p>
+      <img id="receiptNativePreview" class="receipt-preview" alt="選區照片，可使用原況文字" hidden>
+      <label for="receiptRawText">辨識文字，可直接修改</label>
+      <textarea id="receiptRawText" rows="8" maxlength="30000" placeholder="辨識完成後，文字會顯示在這裡。"></textarea>
+      <div class="receipt-step-actions">
+        <button id="receiptManualRow" type="button" class="action line">手動新增明細</button>
+        <button id="receiptParseText" type="button" class="action solid">整理成明細</button>
+      </div>
+    </fieldset>
+    <fieldset id="receiptFields" hidden>
+      <legend id="receiptRowsHeading">核對品項</legend>
       <div class="stack receipt-tools">
+        <button id="receiptBackToText" type="button" class="action line">返回辨識結果</button>
         <button id="receiptSelectAll" type="button" class="action line">全選</button>
         <button id="receiptSelectNone" type="button" class="action line">取消全選</button>
         <button id="receiptAddRow" type="button" class="action line">新增明細</button>
       </div>
       <div id="receiptRows"></div>
-      <details class="notice"><summary>查看／修正辨識文字</summary>
-        <label for="receiptRawText">原始辨識文字</label><textarea id="receiptRawText" rows="8" maxlength="30000"></textarea>
-        <button id="receiptParseText" type="button" class="action line btn-wide">依文字重新整理明細</button>
-      </details>
+      <button id="receiptClassify" type="button" class="action solid btn-wide">下一步：設定分類</button>
     </fieldset>
     <button id="receiptSaveAttachment" type="button" class="action line btn-wide">只儲存發票附件</button>
-    <button id="receiptImport" type="button" class="action solid btn-wide">確認加入勾選項目並保存照片</button>
+    <button id="receiptImport" type="button" class="action solid btn-wide" hidden>確認加入勾選項目並保存照片</button>
   </div>
   <h3 class="receipt-archive-heading">已儲存的發票附件</h3>
   <div id="receiptArchive"></div>

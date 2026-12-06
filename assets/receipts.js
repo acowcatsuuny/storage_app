@@ -8,6 +8,11 @@
   let sourcePhoto = null;
   let job = null;
   let busy = false;
+  let stage = 'text';
+  let crop = null;
+  let cropDrag = null;
+  let nativePreviewURL = '';
+  const wholePhoto = { left: 0, top: 0, right: 100, bottom: 100 };
 
   function message(text, error = false) {
     $('receiptMessage').textContent = text;
@@ -25,14 +30,110 @@
     button.textContent = saved ? '發票附件已儲存' : '只儲存發票附件';
   }
 
+  function showStage(next) {
+    stage = next;
+    $('receiptTextStage').hidden = stage !== 'text';
+    $('receiptFields').hidden = stage === 'text';
+    $('receiptRowsHeading').textContent = stage === 'classify' ? '設定分類' : '核對品項';
+    $('receiptClassify').hidden = stage === 'classify';
+    $('receiptImport').hidden = stage !== 'classify';
+    $('receiptImport').disabled = busy || !draft || stage !== 'classify';
+    $('receiptRows').querySelectorAll('.receipt-item-settings').forEach(details => {
+      details.hidden = stage !== 'classify';
+    });
+  }
+
+  function setEngine() {
+    const native = $('receiptEngine').value === 'live-text';
+    $('receiptLiveTextHelp').hidden = !native;
+    $('recognizeReceipt').textContent = native ? '使用 iPhone 原況文字' : '開始辨識／重新辨識';
+    if (!native) clearNativePreview();
+  }
+
+  function clearNativePreview() {
+    if (nativePreviewURL) URL.revokeObjectURL(nativePreviewURL);
+    nativePreviewURL = '';
+    $('receiptNativePreview').removeAttribute('src');
+    $('receiptNativePreview').hidden = true;
+  }
+
+  function updateCrop(rect) {
+    crop = rect;
+    clearNativePreview();
+    const box = $('receiptCropBox');
+    box.hidden = !rect;
+    if (rect) {
+      Object.assign(box.style, { left: rect.left + '%', top: rect.top + '%',
+        width: (rect.right - rect.left) + '%', height: (rect.bottom - rect.top) + '%' });
+    }
+    const value = rect || wholePhoto;
+    $('receiptCropTools').querySelectorAll('[data-crop-edge]').forEach(input => {
+      input.value = value[input.dataset.cropEdge];
+    });
+  }
+
+  function editCrop(editing) {
+    $('receiptCropTools').hidden = !editing;
+    $('receiptCropSurface').classList.toggle('is-selecting', editing);
+    $('receiptEditCrop').hidden = editing;
+    $('recognizeReceipt').disabled = busy || !draft || editing;
+    if (!editing) cropDrag = null;
+  }
+
+  function cropPoint(event) {
+    const bounds = $('receiptCropSurface').getBoundingClientRect();
+    const percent = ratio => Math.max(0, Math.min(100, 100 * ratio));
+    return { x: percent((event.clientX - bounds.left) / bounds.width),
+      y: percent((event.clientY - bounds.top) / bounds.height) };
+  }
+
+  function wireCrop() {
+    const surface = $('receiptCropSurface');
+    surface.addEventListener('pointerdown', event => {
+      if (busy || $('receiptCropTools').hidden || event.button !== 0) return;
+      cropDrag = { ...cropPoint(event), pointerId: event.pointerId, previous: crop };
+      surface.setPointerCapture?.(event.pointerId);
+    });
+    const drag = event => {
+      if (cropDrag?.pointerId !== event.pointerId) return;
+      const { x, y } = cropPoint(event);
+      if (Math.abs(x - cropDrag.x) < 3 || Math.abs(y - cropDrag.y) < 3) return;
+      updateCrop({ left: Math.min(x, cropDrag.x), right: Math.max(x, cropDrag.x),
+        top: Math.min(y, cropDrag.y), bottom: Math.max(y, cropDrag.y) });
+    };
+    surface.addEventListener('pointermove', drag);
+    surface.addEventListener('pointerup', event => { drag(event); cropDrag = null; });
+    surface.addEventListener('pointercancel', () => {
+      if (cropDrag) updateCrop(cropDrag.previous);
+      cropDrag = null;
+    });
+    $('receiptCropTools').addEventListener('input', event => {
+      const edge = event.target.dataset.cropEdge;
+      if (!edge) return;
+      const rect = { ...(crop || wholePhoto) };
+      const minimum = edge === 'right' ? rect.left + 3 : edge === 'bottom' ? rect.top + 3 : 0;
+      const maximum = edge === 'left' ? rect.right - 3 : edge === 'top' ? rect.bottom - 3 : 100;
+      rect[edge] = Math.max(minimum, Math.min(maximum, Number(event.target.value)));
+      updateCrop(rect);
+    });
+    $('receiptEditCrop').addEventListener('click', () => editCrop(true));
+    $('receiptCropDone').addEventListener('click', () => editCrop(false));
+    $('receiptCropReset').addEventListener('click', () => { updateCrop(null); editCrop(false); });
+  }
+
   function setBusy(value) {
     busy = value;
     $('receiptFields').disabled = value;
+    $('receiptTextStage').disabled = value;
+    $('receiptCropTools').disabled = value;
+    $('receiptEditCrop').disabled = value;
+    $('receiptEngine').disabled = value;
     $('receiptFile').disabled = value || !!draft;
-    $('recognizeReceipt').disabled = value || !draft;
+    $('receiptTakePhoto').disabled = value || !!draft;
+    $('recognizeReceipt').disabled = value || !draft || !$('receiptCropTools').hidden;
     $('discardReceipt').disabled = !draft && !value;
     $('discardReceipt').textContent = value ? (draft ? '停止辨識' : '停止讀取照片') : '放棄這次匯入';
-    $('receiptImport').disabled = value || !draft;
+    $('receiptImport').disabled = value || !draft || stage !== 'classify';
     updateAttachmentButton();
     $('receiptProgress').classList.toggle('hidden', !value);
     $('receiptReview').setAttribute('aria-busy', String(value));
@@ -56,8 +157,8 @@
         <div class="field"><label>數量<input data-field="qty" type="number" min="1" step="1" value="${safe(row.qty ?? 1)}"></label></div>
         <div class="field"><label>單價（新台幣）<input data-field="price" type="number" min="0" step="0.01" placeholder="${needsReview ? '請核對金額' : '選填'}" value="${safe(row.price ?? '')}"></label></div>
       </div>
-      <details>
-        <summary>庫存設定</summary>
+      <details class="receipt-item-settings" ${stage === 'classify' ? '' : 'hidden'}>
+        <summary>分類與庫存設定</summary>
         <div class="grid2">
           <div class="field"><label>分類<select data-field="category">${optionList(app.categories(), row.category || '其他')}</select></label></div>
           <div class="field"><label>收納位置<select data-field="location">${optionList(app.locations(), row.location || '', '未設定位置', app.locationLabel)}</select></label></div>
@@ -149,8 +250,39 @@
     }
   }
 
+  async function croppedPhoto(file, rect) {
+    if (!rect) return file;
+    let bitmap;
+    try {
+      if (typeof createImageBitmap === 'function') {
+        try { bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close()); }
+        catch { /* 改用已載入的預覽照片。 */ }
+      }
+      const source = bitmap || $('receiptPreview');
+      const width = bitmap?.width || source.naturalWidth, height = bitmap?.height || source.naturalHeight;
+      if (!width || !height) throw Error('照片預覽尚未載入，請稍候再辨識。');
+      const x = Math.floor(width * rect.left / 100), y = Math.floor(height * rect.top / 100);
+      const w = Math.ceil(width * rect.right / 100) - x, h = Math.ceil(height * rect.bottom / 100) - y;
+      const scale = Math.min(1, 4096 / Math.max(w, h), Math.sqrt(12_500_000 / (w * h)));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw Error('無法裁切照片，請使用整張照片重試。');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
+      const cropped = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92)), 10_000);
+      if (!cropped) throw Error('無法裁切照片，請使用整張照片重試。');
+      return cropped;
+    } finally {
+      bitmap?.close();
+    }
+  }
+
   async function chooseFile(event) {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file || busy || draft) return;
     const current = { cancelled: false };
     job = current;
@@ -165,27 +297,46 @@
       $('receiptReview').classList.remove('hidden');
       $('receiptRows').replaceChildren();
       $('receiptRawText').value = '';
-      message('照片已就緒。點「開始辨識」，再核對品名、數量及單價。');
+      showStage('text');
+      updateCrop(null);
+      const camera = input.id === 'receiptCamera';
+      editCrop(camera);
+      message(camera ? '照片已就緒。請選取辨識範圍，再完成選區。' : '照片已就緒，可選取辨識範圍或直接辨識。');
     } catch (error) {
       if (!current.cancelled) message(error.message || '無法讀取圖片，請改用 JPEG 或 PNG', true);
     } finally {
       if (job === current) {
         job = null;
-        $('receiptFile').value = '';
+        input.value = '';
         setBusy(false);
       }
     }
   }
 
   async function recognize() {
-    if (!draft || busy) return;
+    if (!draft || busy || !$('receiptCropTools').hidden) return;
+    const native = $('receiptEngine').value === 'live-text';
     const current = { cancelled: false, worker: null, cancel: null, finishEarly: null };
     job = current;
     setBusy(true);
-    message('正在下載辨識引擎與語言資料，首次使用需要較長時間…');
+    message(crop ? '正在準備辨識選區…' : native ? '正在準備原況文字預覽…' : '正在載入辨識引擎與模型…');
     let timer;
     let engineTimer;
     try {
+      const photo = await croppedPhoto(sourcePhoto, crop);
+      if (current.cancelled) return;
+      if (native) {
+        clearNativePreview();
+        if (crop) {
+          nativePreviewURL = URL.createObjectURL(photo);
+          $('receiptNativePreview').src = nativePreviewURL;
+          $('receiptNativePreview').hidden = false;
+        }
+        showStage('text');
+        message('請使用 iPhone 原況文字複製或掃描，再將文字放入辨識結果框。');
+        return;
+      }
+      message('正在載入辨識引擎與模型…');
       const text = await new Promise((resolve, reject) => {
         current.cancel = () => reject(Error('已停止辨識'));
         let partial;
@@ -240,7 +391,7 @@
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
             waitForWorker(enhanced ? 45_000 : 30_000);
-            worker.postMessage({ image: draft.image, sourcePhoto: enhanced ? sourcePhoto : null });
+            worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null });
           } catch {
             failed(workerError);
           }
@@ -251,14 +402,14 @@
       $('receiptRawText').value = text.slice(0, 30_000);
       const rows = ReceiptCore.parseText(text);
       $('receiptRows').replaceChildren();
-      rows.forEach(addRow);
+      showStage('text');
       if (!rows.length) {
         message('未找到商品明細。可改選交易明細照片、手動新增明細，或只儲存發票附件。');
       } else {
         const differs = ReceiptCore.receiptHasTotal(text) && !ReceiptCore.receiptBalances(text, rows);
         message(differs
-          ? `找到 ${rows.length} 項候選明細。明細合計與票面金額不同，請核對品項及折扣。`
-          : `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。`);
+          ? `找到 ${rows.length} 項候選明細。合計與票面金額不同，請先在辨識結果框核對。`
+          : `找到 ${rows.length} 項候選明細。請先校對辨識結果，再整理成明細。`);
       }
     } catch (error) {
       if (!current.cancelled) message(error.message, true);
@@ -299,6 +450,10 @@
     job = null;
     draft = null;
     sourcePhoto = null;
+    updateCrop(null);
+    editCrop(false);
+    showStage('text');
+    $('receiptCamera').value = '';
     $('receiptReview').classList.add('hidden');
     $('receiptPreview').removeAttribute('src');
     $('receiptRows').replaceChildren();
@@ -320,7 +475,7 @@
   }
 
   function importSelected() {
-    if (busy || !draft) return;
+    if (busy || !draft || stage !== 'classify') return;
     try {
       const rows = ReceiptCore.validateRows(readRows());
       app.importBatch(rows, draft);
@@ -352,9 +507,27 @@
   function init(callbacks) {
     app = callbacks;
     $('receiptFile').addEventListener('change', chooseFile);
+    $('receiptCamera').addEventListener('change', chooseFile);
+    $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());
+    const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
+    $('receiptEngineField').hidden = !isIPhone;
+    $('receiptEngine').value = isIPhone ? 'live-text' : 'paddle';
+    $('receiptEngine').addEventListener('change', setEngine);
+    setEngine();
+    wireCrop();
     $('recognizeReceipt').addEventListener('click', confirmRecognition);
     $('discardReceipt').addEventListener('click', stopOrDiscard);
     $('receiptAddRow').addEventListener('click', () => addRow({ selected: true }));
+    $('receiptManualRow').addEventListener('click', () => { showStage('rows'); addRow({ selected: true }); });
+    $('receiptBackToText').addEventListener('click', () => showStage('text'));
+    $('receiptClassify').addEventListener('click', () => {
+      if (!$('receiptRows').children.length) { message('請先整理或手動新增明細。', true); return; }
+      showStage('classify');
+      $('receiptRows').querySelectorAll(':checked[data-field="selected"]').forEach(input => {
+        input.closest('.receipt-row').querySelector('.receipt-item-settings').open = true;
+      });
+      message('可設定要匯入品項的分類與收納位置。');
+    });
     $('receiptSelectAll').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = true; }));
     $('receiptSelectNone').addEventListener('click', () => $('receiptRows').querySelectorAll('[data-field="selected"]').forEach(input => { input.checked = false; }));
     $('receiptParseText').addEventListener('click', () => {
@@ -377,9 +550,12 @@
   }
 
   function parseEditedText() {
+    const rows = ReceiptCore.parseText($('receiptRawText').value);
+    if (!rows.length) { message('未找到可整理的明細。可修改辨識文字或手動新增明細。', true); return; }
     $('receiptRows').replaceChildren();
-    ReceiptCore.parseText($('receiptRawText').value).forEach(addRow);
-    message('明細已整理，請核對後勾選要加入的物品。');
+    showStage('rows');
+    rows.forEach(addRow);
+    message('請核對品名、數量與單價，勾選後再設定分類。');
   }
 
   root.ReceiptFeature = { init, refresh, view };

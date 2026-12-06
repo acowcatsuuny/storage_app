@@ -47,18 +47,30 @@ self.onmessage = async ({ data }) => {
   let image;
   let contrastImage;
   let bitmap;
+  const modelURLs = [];
   try {
     const coreURL = new URL('receipt-core.js', self.location.href);
     coreURL.search = new URL(self.location.href).search;
-    const [{ PaddleOCR }, { default: openCV }, { Converter }] = await Promise.all([
+    const cacheURL = new URL('receipt-model-cache.mjs', coreURL.href);
+    cacheURL.search = coreURL.search;
+    const [{ PaddleOCR }, { default: openCV }, { Converter }, { receiptModelURL }] = await Promise.all([
       import(cdn + '@paddleocr/paddleocr-js@0.4.2/+esm'),
       import(cdn + '@techstark/opencv-js@4.10.0-release.1/+esm'),
       import(cdn + 'opencc-js@1.0.5/dist/esm/cn2t.js'),
+      import(cacheURL.href),
       import(coreURL.href)
     ]);
+    const asset = async suffix => {
+      const url = await receiptModelURL(model + suffix);
+      if (url.startsWith('blob:')) modelURLs.push(url);
+      return { url };
+    };
+    const [detector, recognizer] = await Promise.all([asset('_det'), asset('_rec')]);
     engine = await PaddleOCR.create({
       textDetectionModelName: model + '_det',
+      textDetectionModelAsset: detector,
       textRecognitionModelName: model + '_rec',
+      textRecognitionModelAsset: recognizer,
       ortOptions: { backend: 'wasm', numThreads: 1, wasmPaths: cdn + 'onnxruntime-web@1.26.0/dist/' }
     });
     const cv = openCV instanceof Promise ? await openCV : openCV;
@@ -121,6 +133,7 @@ self.onmessage = async ({ data }) => {
   } catch {
     self.postMessage({ type: 'error' });
   } finally {
+    modelURLs.forEach(url => URL.revokeObjectURL(url));
     bitmap?.close();
     contrastImage?.delete();
     image?.delete();

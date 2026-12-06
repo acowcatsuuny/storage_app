@@ -8,10 +8,11 @@ const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 const flush = () => new Promise(resolve => setTimeout(resolve, 10));
 const image = 'data:image/jpeg;base64,/9j/AA==';
 
-function setup() {
+function setup({ userAgent } = {}) {
   const dom = new JSDOM(source('index.html'), { url: 'https://test.invalid/storage_app/', runScripts: 'outside-only' });
   const w = dom.window;
   w.scrollTo = () => {};
+  if (userAgent) Object.defineProperty(w.navigator, 'userAgent', { value: userAgent });
   w.localStorage.setItem('daily_pantry_wireframe_v1', JSON.stringify([{ id: 'old', name: '既有物品', category: '其他', qty: 7, target: 1, history: [{ type: 'restock', at: 1, quantity: 7, before: 0, after: 7 }] }]));
   w.localStorage.setItem('daily_pantry_pen_emoji_fix_v15', '1');
   w.URL.createObjectURL = () => 'blob:test';
@@ -28,12 +29,18 @@ function setup() {
   for (const file of ['receipt-core.js', 'receipts.js', 'barcode.js', 'app.js']) w.eval(source('assets/' + file));
   const $ = id => w.document.getElementById(id);
   const stored = () => JSON.parse(w.localStorage.getItem('daily_pantry_wireframe_v1'));
-  async function choose() {
-    Object.defineProperty($('receiptFile'), 'files', { configurable: true, value: [new w.File(['sample'], '發票.jpg', { type: 'image/jpeg' })] });
-    $('receiptFile').dispatchEvent(new w.Event('change'));
+  async function choose(id = 'receiptFile') {
+    Object.defineProperty($(id), 'files', { configurable: true, value: [new w.File(['sample'], '發票.jpg', { type: 'image/jpeg' })] });
+    $(id).dispatchEvent(new w.Event('change'));
     await flush();
   }
-  async function read() { await choose(); $('recognizeReceipt').click(); await flush(); }
+  async function read() {
+    await choose();
+    $('recognizeReceipt').click();
+    await flush();
+    $('receiptParseText').click();
+    $('receiptClassify').click();
+  }
   return { w, $, dom, choose, read, stored, workers };
 }
 
@@ -49,7 +56,7 @@ test('正常入口選圖與辨識，修正、勾選後匯入，照片只保存�
   assert.equal(cards.length, 2);
   assert.equal(cards[0].querySelector('[data-field="name"]').closest('details'), null);
   assert.equal(cards[0].querySelector('[data-field="category"]').closest('details').open, false);
-  assert.equal($('receiptRawText').closest('details').open, false);
+  assert.equal($('receiptRawText').closest('#receiptTextStage').hidden, true);
   assert.equal(stored().length, 1);
   $('receiptImport').click();
   assert.match($('receiptMessage').textContent, /勾選/);
@@ -284,6 +291,7 @@ test('停止辨識會保留照片以便重試或手動輸入', async () => {
   };
   await choose();
   $('recognizeReceipt').click();
+  await flush();
   assert.equal($('discardReceipt').textContent, '停止辨識');
   $('discardReceipt').click();
   assert(worker.terminated);
@@ -326,7 +334,8 @@ test('已收到部分明細但後續核對卡住時，顯示已有結果', async
   await choose();
   $('recognizeReceipt').click();
   await flush();
-  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '牛奶');
+  assert.equal($('receiptRawText').value, '牛奶 1 50');
+  assert.equal($('receiptRows').children.length, 0);
   assert.equal($('recognizeReceipt').disabled, false);
   dom.window.close();
 });
@@ -348,8 +357,96 @@ test('已核對票面總額的部分結果可立即使用，結束後續重讀�
   $('discardReceipt').click();
   await flush();
   assert(worker.terminated);
-  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '小雞腿');
+  assert.match($('receiptRawText').value, /^小雞腿 77/);
+  assert.equal($('receiptRows').children.length, 0);
   assert.equal($('receiptPreview').getAttribute('src'), image);
   assert.equal($('recognizeReceipt').disabled, false);
   dom.window.close();
+});
+
+test('辨識文字先集中校對，再整理品項並開啟分類', async () => {
+  const { $, dom, choose, stored } = setup();
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal($('receiptRawText').value, '牛奶 2 50 100\n麵包 1 35\n總計 135');
+  assert.equal($('receiptRows').children.length, 0);
+  $('receiptRawText').value = '鮮奶 2 50 100\n總計 100';
+  $('receiptParseText').click();
+  const row = $('receiptRows').firstElementChild;
+  assert.equal(row.querySelector('[data-field="name"]').value, '鮮奶');
+  assert.equal(row.querySelector('.receipt-item-settings').hidden, true);
+  assert.equal($('receiptImport').hidden, true);
+  assert.equal(stored().length, 1);
+  $('receiptSelectAll').click();
+  $('receiptClassify').click();
+  assert.equal(row.querySelector('.receipt-item-settings').hidden, false);
+  row.querySelector('[data-field="category"]').value = '食品飲料';
+  $('receiptImport').click();
+  assert.equal(stored()[0].category, '食品飲料');
+  assert.equal(stored()[0].name, '鮮奶');
+  dom.window.close();
+});
+
+test('iPhone 預設原況文字，貼入結果後可整理，也可選擇 PaddleOCR', async () => {
+  const { $, dom, choose, workers } = setup({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});
+  await choose();
+  assert.equal($('receiptEngine').value, 'live-text');
+  assert.equal($('receiptEngineField').hidden, false);
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal(workers.length, 0);
+  assert.match($('receiptMessage').textContent, /原況文字/);
+  $('receiptRawText').value = '蘋果 30';
+  $('receiptParseText').click();
+  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '蘋果');
+  $('receiptEngine').value = 'paddle';
+  assert.equal($('receiptEngine').value, 'paddle');
+  dom.window.close();
+});
+
+test('相機照片先選辨識區，Worker 收到裁切影像並保留整張附件', async () => {
+  const { w, $, dom, choose } = setup();
+  const cropBlob = new w.Blob(['cropped'], { type:'image/jpeg' });
+  w.createImageBitmap = async () => ({width:400,height:600,close(){}});
+  let cropCall;
+  w.HTMLCanvasElement.prototype.getContext = () => ({ fillRect(){}, drawImage(...args){if(args.length===9) cropCall=args.slice(1);} });
+  w.HTMLCanvasElement.prototype.toBlob = callback => callback(cropBlob);
+  let sent;
+  w.Worker = class {
+    postMessage(data) { sent=data; queueMicrotask(()=>this.onmessage({data:{type:'result',text:'蘋果 30'}})); }
+    terminate() {}
+  };
+  assert.equal($('receiptCamera').getAttribute('capture'), 'environment');
+  await choose('receiptCamera');
+  assert.equal($('receiptCropTools').hidden, false);
+  assert.equal($('recognizeReceipt').disabled, true);
+  const left = $('receiptCropTools').querySelector('[data-crop-edge="left"]');
+  left.value = 25;
+  left.dispatchEvent(new w.Event('input', {bubbles:true}));
+  $('receiptCropDone').click();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(cropCall, [100,0,300,600,0,0,300,600]);
+  assert.equal(sent.sourcePhoto, cropBlob);
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  $('receiptSaveAttachment').click();
+  assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
+  dom.window.close();
+});
+
+test('下載過的 PaddleOCR 模型下一次從快取讀取', async () => {
+  const { receiptModelURL } = await import('../assets/receipt-model-cache.mjs');
+  const entries = new Map();
+  const cache = { async match(key) { return entries.get(key)?.clone(); },
+    async put(key, response) { entries.set(key, response); } };
+  let requests = 0;
+  const fetchModel = async () => {requests++;return new Response('model archive');};
+  const storage = { async open() { return cache; } };
+  const first = await receiptModelURL('PP-OCRv6_small_det', storage, fetchModel);
+  const second = await receiptModelURL('PP-OCRv6_small_det', storage, fetchModel);
+  assert.equal(requests, 1);
+  assert.equal(await (await fetch(second)).text(), 'model archive');
+  URL.revokeObjectURL(first);
+  URL.revokeObjectURL(second);
 });
