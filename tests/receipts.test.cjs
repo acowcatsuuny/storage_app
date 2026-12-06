@@ -218,3 +218,16 @@ test('貨號後的單價和金額可含分離或相連的貨幣符號，星號�
     ['ABC 脫水器',1,129], ['XYZ 保鮮盒',1,149]
   ]);
 });
+
+test('同一文字框的重讀可修正不確定品名，鄰列與金額欄保持原資料', () => {
+  const box = (text, score, x, y, w, h) => ({text, score, poly:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]});
+  const name = box('小雕腿', .74, 12, 48, 98, 26);
+  const amount = box('77', .95, 230, 49, 27, 24);
+  const revised = core.reconcileReceiptNames([name, amount], [
+    box('小雞腿', .91, 13, 49, 97, 26),
+    box('小雞翅', .98, 14, 84, 97, 26),
+    box('11', .99, 230, 49, 27, 24)
+  ], [{name:'小雕腿',qty:1,price:77}]);
+  assert.deepEqual(revised.map(item=>item.text), ['小雞腿','77']);
+  assert.equal(name.text, '小雕腿');
+});

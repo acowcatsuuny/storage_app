@@ -7,6 +7,10 @@ async function readReceipt(ocr, image, toTraditional, limit) {
     textDetLimitType: 'max'
   });
   const items = result.items.map(item => ({ ...item, text: toTraditional(item.text) }));
+  return receiptCandidate(items);
+}
+
+function receiptCandidate(items) {
   const text = ReceiptCore.receiptTextFromBoxes(items);
   const rows = ReceiptCore.parseText(text);
   const nameScores = rows.map(({ name }) => {
@@ -15,7 +19,7 @@ async function readReceipt(ocr, image, toTraditional, limit) {
     return matching.length && normalized ? Math.max(...matching.map(item => item.score)) : 0;
   });
   const nameConfidence = nameScores.reduce((sum, score) => sum + score, 0);
-  return { text, rows, nameScores, nameConfidence, balanced: ReceiptCore.receiptBalances(text, rows) };
+  return { items, text, rows, nameScores, nameConfidence, balanced: ReceiptCore.receiptBalances(text, rows) };
 }
 
 function samePrices(first, second) {
@@ -77,12 +81,24 @@ self.onmessage = async ({ data }) => {
     if (first.rows.length) self.postMessage({ type: 'partial', text: first.text });
     if (!proofOnly) {
       try {
+        let base = first;
+        if (!first.balanced && ReceiptCore.receiptHasTotal(first.text)) {
+          // 近拍照片的數字直欄容易黏在一起，換偵測尺度重新切分。
+          const compact = await readReceipt(engine, image, toTraditional, 960);
+          base = best = stronger(first, compact);
+          if (base.balanced) self.postMessage({ type: 'partial', text: base.text });
+        }
+
         const second = await readReceipt(engine, image, toTraditional, 1920);
-        best = stronger(first, second);
-        const tiedNumbers = first.rows.length > 0 && samePrices(first, second);
-        const uncertainName = tiedNumbers && first.rows.some((row, index) =>
+        best = stronger(base, second);
+        if (best === base && base !== first && base.balanced && !samePrices(base, second)) {
+          const repaired = receiptCandidate(ReceiptCore.reconcileReceiptNames(base.items, second.items, base.rows));
+          if (samePrices(base, repaired)) best = repaired;
+        }
+        const tiedNumbers = base.rows.length > 0 && samePrices(base, second);
+        const uncertainName = tiedNumbers && base.rows.some((row, index) =>
           nameKey(row.name) !== nameKey(second.rows[index].name) &&
-          Math.min(first.nameScores[index], second.nameScores[index]) < .95);
+          Math.min(base.nameScores[index], second.nameScores[index]) < .95);
         if (uncertainName || !best.balanced) {
           const contrasted = new OffscreenCanvas(canvas.width, canvas.height);
           const filter = contrasted.getContext('2d', { willReadFrequently: true });
@@ -90,10 +106,10 @@ self.onmessage = async ({ data }) => {
           filter.drawImage(canvas, 0, 0);
           contrastImage = cv.matFromImageData(filter.getImageData(0, 0, canvas.width, canvas.height));
           const third = await readReceipt(engine, contrastImage, toTraditional, 1800);
-          if (tiedNumbers && samePrices(first, third)) {
-            const firstVotes = voteCount(first, third);
+          if (tiedNumbers && samePrices(base, third)) {
+            const firstVotes = voteCount(base, third);
             const secondVotes = voteCount(second, third);
-            if (firstVotes !== secondVotes) best = firstVotes > secondVotes ? first : second;
+            if (firstVotes !== secondVotes) best = firstVotes > secondVotes ? base : second;
           } else if (!best.balanced) best = stronger(best, third);
         }
       } catch {

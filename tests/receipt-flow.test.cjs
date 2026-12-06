@@ -330,3 +330,26 @@ test('已收到部分明細但後續核對卡住時，顯示已有結果', async
   assert.equal($('recognizeReceipt').disabled, false);
   dom.window.close();
 });
+
+test('已核對票面總額的部分結果可立即使用，結束後續重讀並保留照片', async () => {
+  const { w, $, dom, choose } = setup();
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; }
+    postMessage() {
+      queueMicrotask(() => this.onmessage({ data: { type: 'partial', text: '小雞腿 77\n合計 77' } }));
+    }
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal($('discardReceipt').textContent, '使用目前結果');
+  $('discardReceipt').click();
+  await flush();
+  assert(worker.terminated);
+  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '小雞腿');
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  assert.equal($('recognizeReceipt').disabled, false);
+  dom.window.close();
+});

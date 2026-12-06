@@ -169,14 +169,49 @@
     });
   }
 
+  function boxBounds(poly) {
+    if (!Array.isArray(poly) || poly.length !== 4) return null;
+    const xs = poly.map(point => point[0]), ys = poly.map(point => point[1]);
+    if (!xs.concat(ys).every(Number.isFinite)) return null;
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+  }
+
+  function boxOverlap(a, b) {
+    const width = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+    const height = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    const intersection = width * height;
+    const area = rect => (rect.right - rect.left) * (rect.bottom - rect.top);
+    return intersection / (area(a) + area(b) - intersection);
+  }
+
+  function reconcileReceiptNames(items, alternate, rows) {
+    const key = name => name.normalize('NFKC').replace(/\s+/g, '');
+    const knownNames = new Set(rows.map(row => key(row.name)));
+    return items.map(item => {
+      const name = key(item.text);
+      if (!knownNames.has(name) || !name || item.score >= .9) return item;
+      const bounds = boxBounds(item.poly);
+      if (!bounds) return item;
+      const chars = [...name];
+      let best = item;
+      for (const candidate of alternate) {
+        if (candidate.score < item.score + .07 || candidate.score <= best.score) continue;
+        const alternativeChars = [...key(candidate.text)];
+        if (alternativeChars.length !== chars.length ||
+            chars.filter((char, index) => char !== alternativeChars[index]).length !== 1) continue;
+        const otherBounds = boxBounds(candidate.poly);
+        if (otherBounds && boxOverlap(bounds, otherBounds) >= .7) best = candidate;
+      }
+      return best === item ? item : { ...item, text: best.text, score: best.score };
+    });
+  }
+
   function receiptTextFromBoxes(items) {
     const boxes = [];
     for (const { text, poly } of items.slice(0, 600)) {
-      if (!text?.trim() || !Array.isArray(poly) || poly.length !== 4) continue;
-      const xs = poly.map(point => point[0]), ys = poly.map(point => point[1]);
-      if (!xs.concat(ys).every(Number.isFinite)) continue;
-      const left = Math.min(...xs), right = Math.max(...xs);
-      const top = Math.min(...ys), bottom = Math.max(...ys);
+      const bounds = boxBounds(poly);
+      if (!text?.trim() || !bounds) continue;
+      const { left, right, top, bottom } = bounds;
       const height = bottom - top;
       if (height <= 0 || right <= left) continue;
       const value = text.trim().normalize('NFKC');
@@ -308,6 +343,10 @@
     return invoiceWithoutItems(receiptLines(text));
   }
 
+  function receiptHasTotal(text) {
+    return receiptLines(text).some(line => subtotalCents(line) > 0);
+  }
+
   function receiptBalances(text, rows) {
     if (!rows.length || rows.some(item => item.qty === '' || item.price === '')) return false;
     const cents = rows.reduce((sum, item) => sum + Math.round(item.qty * item.price * 100), 0);
@@ -390,7 +429,7 @@
     }
   }
 
-  const api = { parseText, receiptBalances, receiptTextFromBoxes, isProofOnly, receiptTextScore, enhanceReceiptPixels, findReceiptRegion, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
+  const api = { parseText, receiptHasTotal, receiptBalances, receiptTextFromBoxes, reconcileReceiptNames, isProofOnly, receiptTextScore, enhanceReceiptPixels, findReceiptRegion, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReceiptCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

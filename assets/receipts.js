@@ -179,7 +179,7 @@
 
   async function recognize() {
     if (!draft || busy) return;
-    const current = { cancelled: false, worker: null, cancel: null };
+    const current = { cancelled: false, worker: null, cancel: null, finishEarly: null };
     job = current;
     setBusy(true);
     message('正在下載辨識引擎與語言資料，首次使用需要較長時間…');
@@ -221,7 +221,14 @@
               const { type, text, progress } = event.data;
               if (type === 'partial') {
                 partial = text;
-                message('已讀到部分結果，正在核對明細…');
+                const rows = ReceiptCore.parseText(text);
+                if (ReceiptCore.receiptBalances(text, rows)) {
+                  current.finishEarly = () => resolve(text);
+                  $('discardReceipt').textContent = '使用目前結果';
+                  message(`已核對 ${rows.length} 項與票面總額。可使用目前結果，或等待品名重讀。`);
+                } else {
+                  message('已讀到部分結果，正在核對明細…');
+                }
                 waitForWorker(18_000);
               }
               if (type === 'result') resolve(text);
@@ -245,7 +252,14 @@
       const rows = ReceiptCore.parseText(text);
       $('receiptRows').replaceChildren();
       rows.forEach(addRow);
-      message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到商品明細。可改選交易明細照片、手動新增明細，或只儲存發票附件。');
+      if (!rows.length) {
+        message('未找到商品明細。可改選交易明細照片、手動新增明細，或只儲存發票附件。');
+      } else {
+        const differs = ReceiptCore.receiptHasTotal(text) && !ReceiptCore.receiptBalances(text, rows);
+        message(differs
+          ? `找到 ${rows.length} 項候選明細。明細合計與票面金額不同，請核對品項及折扣。`
+          : `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。`);
+      }
     } catch (error) {
       if (!current.cancelled) message(error.message, true);
     } finally {
@@ -269,6 +283,7 @@
   function stopOrDiscard() {
     if (!job || !draft) { discard(); return; }
     const current = job;
+    if (current.finishEarly) { current.finishEarly(); return; }
     current.cancelled = true;
     current.worker?.terminate();
     current.worker = null;
