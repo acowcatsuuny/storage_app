@@ -541,22 +541,42 @@
     return new Blob([bytes], { type: 'image/jpeg' });
   }
 
+  function drawPhotoSelection(canvas, image, rect, width, height, maxEdge, maxPixels) {
+    if (!width || !height) throw Error('照片預覽尚未載入，請稍候再辨識。');
+    const x = Math.floor(width * rect.left / 100), y = Math.floor(height * rect.top / 100);
+    const w = Math.ceil(width * rect.right / 100) - x, h = Math.ceil(height * rect.bottom / 100) - y;
+    const scale = Math.min(1, maxEdge / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw Error('無法處理照片選區，請重新選取照片。');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
+    return context;
+  }
+
+  function previewPixels(rect) {
+    const canvas = document.createElement('canvas');
+    const preview = $('receiptPreview');
+    try {
+      const context = drawPhotoSelection(canvas, preview, rect || wholePhoto, preview.naturalWidth,
+        preview.naturalHeight, 2200, 3_000_000);
+      const { width, height, data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      return { width, height, data };
+    } catch {
+      // 預覽尚未可用時，仍可嘗試由 Worker 處理 JPEG。
+      return null;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  }
+
   async function encodeCrop(image, rect, width, height) {
     const canvas = document.createElement('canvas');
     try {
-      if (!width || !height) throw Error('照片預覽尚未載入，請稍候再辨識。');
-      const x = Math.floor(width * rect.left / 100), y = Math.floor(height * rect.top / 100);
-      const w = Math.ceil(width * rect.right / 100) - x, h = Math.ceil(height * rect.bottom / 100) - y;
-      const maxEdge = isIPhone ? 3000 : 4096;
-      const maxPixels = isIPhone ? 4_500_000 : 12_500_000;
-      const scale = Math.min(1, maxEdge / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
-      canvas.width = Math.max(1, Math.round(w * scale));
-      canvas.height = Math.max(1, Math.round(h * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw Error('無法裁切照片，請使用整張照片重試。');
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
+      drawPhotoSelection(canvas, image, rect, width, height, isIPhone ? 3000 : 4096,
+        isIPhone ? 4_500_000 : 12_500_000);
       const cropped = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92)), 10_000);
       if (!cropped) throw Error('無法裁切照片，請使用整張照片重試。');
       return cropped;
@@ -719,8 +739,14 @@
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
             waitForWorker(enhanced ? modelDownloadTimeout : 30_000);
-            worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
-              ...(enhanced ? { modelSize: engine, models: retainedModels } : {}) });
+            if (enhanced) {
+              const pixels = lightPaddle ? previewPixels(crop) : null;
+              worker.postMessage({ modelSize: engine, models: retainedModels,
+                sourcePhoto: pixels ? null : photo, pixels
+              }, pixels ? [pixels.data.buffer] : []);
+            } else {
+              worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: null });
+            }
           } catch {
             failed(workerError);
           }

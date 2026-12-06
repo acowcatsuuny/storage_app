@@ -883,3 +883,44 @@ test('預下載只有暫存模型時，開始辨識會將兩個模型交給 Work
   assert.deepEqual(workers[1].data.models.det, det);
   assert.deepEqual(workers[1].data.models.rec, rec);
 });
+
+test('iPhone 將目前選區的像素傳給輕量 PaddleOCR，Worker 不必解碼 JPEG', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  Object.defineProperties($('receiptPreview'), {
+    naturalWidth: { value: 500 },
+    naturalHeight: { value: 1000 }
+  });
+  let drawn, workerRequest, transfers;
+  w.HTMLCanvasElement.prototype.getContext = function () {
+    return {
+      fillRect() {},
+      drawImage(...args) { if (args.length === 9) drawn = args; },
+      getImageData(_x, _y, width, height) {
+        return { width, height, data: new w.Uint8ClampedArray(width * height * 4) };
+      }
+    };
+  };
+  w.HTMLCanvasElement.prototype.toBlob = callback => callback(new w.Blob(['crop'], { type: 'image/jpeg' }));
+  await choose('receiptCamera');
+  const left = $('receiptCropTools').querySelector('[data-crop-edge="left"]');
+  left.value = 20;
+  left.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $('receiptCropDone').click();
+  $('receiptEngine').value = 'paddle';
+  w.Worker = class {
+    postMessage(data, transfer) {
+      workerRequest = data;
+      transfers = transfer;
+      this.onmessage({ data: { type: 'result', text: '收納袋 49' } });
+    }
+    terminate() {}
+  };
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(drawn, [$('receiptPreview'), 100, 0, 400, 1000, 0, 0, 400, 1000]);
+  assert.equal(workerRequest.sourcePhoto, null);
+  assert.equal(workerRequest.pixels.width, 400);
+  assert.equal(workerRequest.pixels.height, 1000);
+  assert.equal(transfers[0], workerRequest.pixels.data.buffer);
+});

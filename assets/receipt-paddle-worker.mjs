@@ -46,6 +46,7 @@ self.onmessage = async ({ data }) => {
   let image;
   let contrastImage;
   let bitmap;
+  let canvas;
   let phase = 'models';
   try {
     const coreURL = new URL('receipt-core.js', self.location.href);
@@ -94,18 +95,23 @@ self.onmessage = async ({ data }) => {
     phase = 'photo';
     self.postMessage({ type: 'phase', phase });
     const cv = openCV instanceof Promise ? await openCV : openCV;
-    bitmap = await createImageBitmap(data.sourcePhoto);
-    const maxEdge = lightweight ? 2200 : 4096;
-    const maxPixels = lightweight ? 3_000_000 : 12_500_000;
-    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height), Math.sqrt(maxPixels / (bitmap.width * bitmap.height)));
-    const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    bitmap = null;
-    image = cv.matFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+    if (data.pixels) {
+      image = cv.matFromImageData(data.pixels);
+      data.pixels = null;
+    } else {
+      bitmap = await createImageBitmap(data.sourcePhoto);
+      const maxEdge = lightweight ? 2200 : 4096;
+      const maxPixels = lightweight ? 3_000_000 : 12_500_000;
+      const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height), Math.sqrt(maxPixels / (bitmap.width * bitmap.height)));
+      canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      bitmap = null;
+      image = cv.matFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+    }
 
     const toTraditional = Converter({ from: 'cn', to: 'tw' });
     phase = 'recognition';
@@ -134,7 +140,7 @@ self.onmessage = async ({ data }) => {
         const uncertainName = tiedNumbers && base.rows.some((row, index) =>
           nameKey(row.name) !== nameKey(second.rows[index].name) &&
           Math.min(base.nameScores[index], second.nameScores[index]) < .95);
-        if (!lightweight && (uncertainName || !best.balanced)) {
+        if (canvas && !lightweight && (uncertainName || !best.balanced)) {
           const contrasted = new OffscreenCanvas(canvas.width, canvas.height);
           const filter = contrasted.getContext('2d', { willReadFrequently: true });
           filter.filter = 'grayscale(1) contrast(1.35)';
@@ -157,6 +163,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ type: 'error', phase });
   } finally {
     bitmap?.close();
+    if (canvas) canvas.height = canvas.width = 0;
     contrastImage?.delete();
     image?.delete();
     await engine?.dispose?.();
