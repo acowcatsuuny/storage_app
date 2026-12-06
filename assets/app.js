@@ -106,7 +106,9 @@ function createCategory(){
 }
 const CABINET_KEY = 'daily_pantry_cabinet_settings_v1';
 const CABINET_STYLES = { fridge: '冰箱', wood: '木層架', cupboard: '收納櫃', drawer: '抽屜', box: '收納盒', table: '桌面' };
-const SHELF_LABELS = ['上層', '中層', '下層'];
+const DEFAULT_SHELVES = 3;
+const MAX_SHELVES = 12;
+const validShelfCount = count => Number.isInteger(count) && count >= 1 && count <= MAX_SHELVES;
 let cabinetSettings = readCabinetSettings(load(CABINET_KEY, []));
 let cabinetBaseline = storedValue(CABINET_KEY);
 let inventoryCabinets = false;
@@ -119,7 +121,9 @@ function readCabinetSettings(value) {
     const [location, setting] = entry;
     if (typeof location !== 'string' || typeof setting?.name !== 'string' || !Object.hasOwn(CABINET_STYLES, setting.style)) continue;
     const name = setting.name.trim().slice(0, 32);
-    if (name) settings.set(location, { name, style: setting.style, ...(typeof setting.place === 'string' && location.startsWith('container:') ? { place: setting.place } : {}) });
+    if (name) settings.set(location, { name, style: setting.style,
+      ...(validShelfCount(setting.shelfCount) ? { shelfCount: setting.shelfCount } : {}),
+      ...(typeof setting.place === 'string' && location.startsWith('container:') ? { place: setting.place } : {}) });
   }
   return settings;
 }
@@ -204,7 +208,7 @@ function containersAt(place) {
   const legacy = cabinetSettings.get(place);
   if (legacy || dedicatedLocations.includes(place) ||
       stock.some(item => (item.location || '') === place && containerOf(item) === 'legacy')) {
-    containers.push({ id: 'legacy', name: legacy?.name || place || '原有層架', style: cabinetStyle(place) });
+    containers.push({ id: 'legacy', name: legacy?.name || place || '原有層架', style: cabinetStyle(place), shelfCount: legacy?.shelfCount });
   }
   for (const [id, setting] of cabinetSettings) {
     if (setting.place === place) containers.push({ id, ...setting });
@@ -241,8 +245,15 @@ function itemPlaceLabel(item) {
 
 const hasShelves = style => ['fridge', 'wood', 'cupboard'].includes(style);
 
+function shelfLabels(container) {
+  if (!hasShelves(container?.style)) return [''];
+  const count = container.shelfCount || DEFAULT_SHELVES;
+  if (count === DEFAULT_SHELVES) return ['上層', '中層', '下層'];
+  return Array.from({ length: count }, (_, index) => `第 ${index + 1} 層`);
+}
+
 function itemShelf(item) {
-  return SHELF_LABELS[item.cabinetShelf] && Number.isInteger(item.cabinetShelf) ? item.cabinetShelf : 0;
+  return Number.isInteger(item.cabinetShelf) && item.cabinetShelf >= 0 ? item.cabinetShelf : 0;
 }
 
 function cabinetStyle(location) {
@@ -280,12 +291,12 @@ function renderCabinet(filtered) {
   $('cabinetNext').setAttribute('aria-label', '下一個位置：' + locationLabel(adjacentCabinet(1)));
   $('cabinetBody').innerHTML = containersAt(cabinetLocation).map(container => {
     const placed = visible.filter(item => containerOf(item) === container.id);
-    const layers = hasShelves(container.style) ? SHELF_LABELS : [''];
+    const layers = shelfLabels(container);
     return `<section class="storage-container" data-container="${safe(container.id)}" data-style="${safe(container.style)}">
       <div class="storage-container-heading"><h4>${safe(container.name)}</h4>${container.id
         ? `<button class="small-btn" type="button" data-configure-container="${safe(container.id)}" aria-label="設定 ${safe(container.name)}">設定</button>` : ''}</div>
       ${layers.map((label, shelf) => {
-        const items = layers.length === 1 ? placed : placed.filter(item => itemShelf(item) === shelf);
+        const items = layers.length === 1 ? placed : placed.filter(item => Math.min(itemShelf(item), layers.length - 1) === shelf);
         return `<div class="cabinet-shelf" data-shelf="${shelf}">
           ${label ? `<h5>${label}</h5>` : ''}<div class="cabinet-items">
           ${items.length ? items.map(cabinetItem).join('') : '<span class="tiny cabinet-empty">目前沒有物品</span>'}
@@ -322,6 +333,10 @@ function configureCabinet(id) {
     <label for="cabinetName">容器名稱</label><input id="cabinetName" maxlength="32" value="${safe(current?.name)}">
     <label for="cabinetStyle">類型</label><select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
       `<option value="${key}" ${key === (current?.style || 'cupboard') ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    <div id="cabinetShelfField"><label for="cabinetShelfCount">層數</label>
+      <input id="cabinetShelfCount" type="number" min="1" max="${MAX_SHELVES}" step="1" value="${current?.shelfCount || DEFAULT_SHELVES}">
+      <p class="tiny">縮減層數後，超出的物品會先顯示在最後一層。恢復層數後，尚未重新移動的物品會回到原層。</p>
+    </div>
     <p id="cabinetSettingsError" role="alert"></p>`, [
     { label: '取消', onClick: closeDialog },
     { label: '儲存', className: 'solid', onClick: () => {
@@ -332,8 +347,11 @@ function configureCabinet(id) {
       if (containersAt(place).some(container => container.id !== id && container.name.toLowerCase() === name.toLowerCase())) {
         error.textContent = '這個位置已有同名的收納容器。'; return;
       }
+      const shelfCount = hasShelves(style) ? $('cabinetShelfCount').valueAsNumber : DEFAULT_SHELVES;
+      if (!validShelfCount(shelfCount)) { error.textContent = '請輸入 1 到 ' + MAX_SHELVES + ' 的整數層數。'; return; }
       const key = id === 'legacy' ? place : id || 'container:' + crypto.randomUUID();
-      const next = new Map(cabinetSettings).set(key, { name, style, ...(id === 'legacy' ? {} : { place }) });
+      const next = new Map(cabinetSettings).set(key, { name, style,
+        ...(shelfCount === DEFAULT_SHELVES ? {} : { shelfCount }), ...(id === 'legacy' ? {} : { place }) });
       const json = JSON.stringify([...next]);
       try {
         if (localStorage.getItem(CABINET_KEY) !== cabinetBaseline) {
@@ -348,15 +366,20 @@ function configureCabinet(id) {
       notify('已儲存收納容器');
     }}
   ]);
+  const styleSelect = $('cabinetStyle');
+  const updateShelfField = () => { $('cabinetShelfField').hidden = !hasShelves(styleSelect.value); };
+  styleSelect.addEventListener('change', updateShelfField);
+  updateShelfField();
   $('cabinetName').focus();
 }
 
 function moveCabinetItem(id, location, containerId, shelf) {
   const item = get(id);
-  if (!item || !cabinetPlaces().includes(location) || !Number.isInteger(shelf) || !SHELF_LABELS[shelf]) return;
+  if (!item || !cabinetPlaces().includes(location)) return;
   const container = containersAt(location).find(entry => entry.id === containerId);
   if (!container) return;
   if (!hasShelves(container.style)) shelf = 0;
+  if (!Number.isInteger(shelf) || shelf < 0 || shelf >= shelfLabels(container).length) return;
   if ((item.location || '') === location && containerOf(item) === containerId && itemShelf(item) === shelf) return;
   const updated = stock.map(entry => entry === item ? { ...entry, location, cabinetContainer: containerId, cabinetShelf: shelf } : entry);
   try {
@@ -380,8 +403,7 @@ function chooseCabinetDestination(id) {
     <label for="moveCabinetLocation">位置</label><select id="moveCabinetLocation">${cabinetPlaces().map(location =>
       `<option value="${safe(location)}" ${(item.location || '') === location ? 'selected' : ''}>${safe(locationLabel(location))}</option>`).join('')}</select>
     <label for="moveCabinetContainer">收納容器</label><select id="moveCabinetContainer"></select>
-    <div id="moveCabinetShelfField"><label for="moveCabinetShelf">層架</label><select id="moveCabinetShelf">${SHELF_LABELS.map((label, shelf) =>
-      `<option value="${shelf}" ${itemShelf(item) === shelf ? 'selected' : ''}>${label}</option>`).join('')}</select></div>`, [
+    <div id="moveCabinetShelfField"><label for="moveCabinetShelf">層架</label><select id="moveCabinetShelf"></select></div>`, [
     { label: '取消', onClick: closeDialog },
     { label: '確認移動', className: 'solid', onClick: () => {
       const location = $('moveCabinetLocation').value;
@@ -393,18 +415,21 @@ function chooseCabinetDestination(id) {
   ]);
   const place = $('moveCabinetLocation');
   const container = $('moveCabinetContainer');
-  function updateLayers() {
+  function updateLayers(wanted = 0) {
     const selected = containersAt(place.value).find(entry => entry.id === container.value);
+    const labels = shelfLabels(selected);
     $('moveCabinetShelfField').hidden = !hasShelves(selected?.style);
+    $('moveCabinetShelf').innerHTML = labels.map((label, shelf) => `<option value="${shelf}">${label}</option>`).join('');
+    $('moveCabinetShelf').value = String(Math.min(wanted, labels.length - 1));
   }
-  function updateContainers(wanted = '') {
+  function updateContainers(wanted = '', shelf = 0) {
     container.innerHTML = containerOptions(containersAt(place.value));
     container.value = wanted;
-    updateLayers();
+    updateLayers(shelf);
   }
-  place.addEventListener('change', () => { $('moveCabinetShelf').value = '0'; updateContainers(); });
-  container.addEventListener('change', updateLayers);
-  updateContainers(containerOf(item));
+  place.addEventListener('change', () => updateContainers());
+  container.addEventListener('change', () => updateLayers());
+  updateContainers(containerOf(item), itemShelf(item));
   place.focus();
 }
 

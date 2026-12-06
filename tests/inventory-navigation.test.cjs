@@ -203,3 +203,28 @@ test('同一廚房可同時有抽屜、收納盒和直接放置的物品，並�
   $('modalActions').lastElementChild.click();
   assert.match($('cabinetBody').querySelector('[data-style="drawer"]').textContent, /湯匙/);
 });
+
+test('可設定不同層數，縮減後物品顯示在最後一層，恢復層數後回原層', t => {
+  const { window, document, $ } = setup(t);
+  document.querySelector('[data-nav="inventory"]').click();
+  $('locationFilter').value = '冰箱';
+  $('inventoryViewToggle').click();
+  const zone = () => $('cabinetBody').querySelector('[data-container=legacy]');
+  function shelves(count) {
+    zone().querySelector('[data-configure-container]').click();
+    $('cabinetShelfCount').value = String(count);
+    $('modalActions').lastElementChild.click();
+    assert.equal(zone().querySelectorAll('[data-shelf]').length, count);
+  }
+  shelves(5);
+  zone().querySelector('[data-move-item]').click();
+  assert.equal($('moveCabinetShelf').options.length, 5);
+  $('moveCabinetShelf').value = '4';
+  $('modalActions').lastElementChild.click();
+  shelves(2);
+  assert.equal(zone().querySelector('[data-shelf="1"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  shelves(5);
+  assert.equal(zone().querySelector('[data-shelf="4"] [data-cabinet-item]').dataset.cabinetItem, 'a');
+  const settings = JSON.parse(window.localStorage.getItem('daily_pantry_cabinet_settings_v1'));
+  assert.equal(settings[0][1].shelfCount, 5);
+});
