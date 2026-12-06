@@ -804,11 +804,11 @@ test('選圖前可單獨下載輕量 PaddleOCR，完成後顯示已快取', asyn
   assert.equal($('receiptEngine').disabled, false);
 });
 
-test('慢速模型下載不會觸發輕量辨識原本的 25 秒逾時', async t => {
+test('模型下載與 PaddleOCR 引擎初始化使用各自的逾時', async t => {
   const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
   t.after(() => dom.window.close());
   const original = w.setTimeout.bind(w);
-  w.setTimeout = (fn, delay, ...args) => original(fn, delay === 25_000 ? 1 : delay, ...args);
+  w.setTimeout = (fn, delay, ...args) => original(fn, delay === 60_000 ? 1 : delay, ...args);
   const workers = [];
   w.Worker = class {
     constructor() { workers.push(this); }

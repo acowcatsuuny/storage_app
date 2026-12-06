@@ -3,9 +3,15 @@
   "private": true,
   "description": "日日庫存的發票匯入測試，App 版本以 index.html 為準",
   "scripts": {
-    "test": "node --test tests/*.test.cjs"
+    "test": "node --test tests/*.test.cjs",
+    "build:paddle-runtime": "node scripts/build-paddle-runtime.mjs"
   },
   "devDependencies": {
-    "jsdom": "26.1.0"
+    "@paddleocr/paddleocr-js": "0.4.2",
+    "@techstark/opencv-js": "4.10.0-release.1",
+    "esbuild": "0.28.1",
+    "jsdom": "26.1.0",
+    "onnxruntime-web": "1.26.0",
+    "opencc-js": "1.0.5"
   }
 }

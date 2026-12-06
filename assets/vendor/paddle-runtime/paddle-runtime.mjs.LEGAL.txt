@@ -1,0 +1,8 @@
+Bundled license information:
+
+onnxruntime-web/dist/ort.wasm.min.mjs:
+  /*!
+   * ONNX Runtime Web v1.26.0
+   * Copyright (c) Microsoft Corporation. All rights reserved.
+   * Licensed under the MIT License.
+   */

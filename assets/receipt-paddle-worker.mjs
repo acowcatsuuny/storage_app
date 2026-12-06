@@ -1,5 +1,3 @@
-const cdn = 'https://cdn.jsdelivr.net/npm/';
-
 async function readReceipt(ocr, image, toTraditional, limit) {
   const [result] = await ocr.predict(image, {
     textDetLimitSideLen: limit,
@@ -76,10 +74,9 @@ self.onmessage = async ({ data }) => {
     const modelBlobs = new Map([[detector.url, detector.blob], [recognizer.url, recognizer.blob]]);
     phase = 'engine';
     self.postMessage({ type: 'models-ready' });
-    const [{ PaddleOCR }, { default: openCV }, { Converter }] = await Promise.all([
-      import(cdn + '@paddleocr/paddleocr-js@0.4.2/+esm'),
-      import(cdn + '@techstark/opencv-js@4.10.0-release.1/+esm'),
-      import(cdn + 'opencc-js@1.0.5/dist/esm/cn2t.js'),
+    const runtimeURL = new URL('vendor/paddle-runtime/paddle-runtime.mjs', coreURL);
+    const [{ PaddleOCR, openCV, Converter }] = await Promise.all([
+      import(runtimeURL.href),
       import(coreURL.href)
     ]);
     engine = await PaddleOCR.create({
@@ -92,7 +89,7 @@ self.onmessage = async ({ data }) => {
         if (!blob) throw Error('找不到辨識模型。');
         return new Response(blob);
       },
-      ortOptions: { backend: 'wasm', numThreads: 1, wasmPaths: cdn + 'onnxruntime-web@1.26.0/dist/' }
+      ortOptions: { backend: 'wasm', numThreads: 1, wasmPaths: new URL('.', runtimeURL).href }
     });
     phase = 'photo';
     self.postMessage({ type: 'phase', phase });

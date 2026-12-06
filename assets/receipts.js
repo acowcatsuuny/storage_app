@@ -26,6 +26,7 @@
   let modelDownload = null;
   let modelDownloadNotice = '';
   const modelDownloadTimeout = 180_000;
+  const paddleInitializationTimeout = 60_000;
   let lastResult = null;
   let interruptedOCR = false;
   const draftKey = 'daily_pantry_receipt_draft_v1';
@@ -693,7 +694,7 @@
               if (type === 'models-ready' && enhanced) {
                 phase = 'engine';
                 message('模型已載入，正在初始化辨識引擎…');
-                waitForWorker(engine === 'tiny' ? 25_000 : 45_000);
+                waitForWorker(paddleInitializationTimeout);
               }
               if (type === 'partial') {
                 partial = { text, engine };
@@ -713,7 +714,7 @@
               if (type === 'progress' && partial === undefined) {
                 if (enhanced) phase = 'recognition';
                 message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `Tesseract.js 正在辨識…${Math.round(progress * 100)}%`);
-                if (!retry) waitForWorker(35_000);
+                waitForWorker(35_000);
               }
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
