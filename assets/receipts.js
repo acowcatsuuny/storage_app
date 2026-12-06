@@ -252,21 +252,36 @@
     });
   }
 
-  function waitForPhoto(promise, ms, disposeLate) {
+  function waitForPhoto(promise, ms, disposeLate, signal) {
     return new Promise((resolve, reject) => {
-      let expired = false;
+      let finished = false;
+      const cleanup = () => {
+        finished = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+      };
+      const cancel = () => {
+        cleanup();
+        reject(signal.reason);
+      };
       const timer = setTimeout(() => {
-        expired = true;
+        cleanup();
         reject(Error('讀取照片逾時，請重新選取照片。'));
       }, ms);
       promise.then(value => {
-        clearTimeout(timer);
-        if (expired) disposeLate?.(value);
-        else resolve(value);
+        if (finished) {
+          disposeLate?.(value);
+          return;
+        }
+        cleanup();
+        resolve(value);
       }, error => {
-        clearTimeout(timer);
-        if (!expired) reject(error);
+        if (finished) return;
+        cleanup();
+        reject(error);
       });
+      if (signal?.aborted) cancel();
+      else signal?.addEventListener('abort', cancel, { once: true });
     });
   }
 
@@ -282,18 +297,22 @@
     return true;
   }
 
-  function jpegDataURL(blob) {
+  async function jpegDataURL(blob, signal) {
     if (blob?.type !== 'image/jpeg' || blob.size > 750_000) return null;
-    return waitForPhoto(new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(ReceiptCore.isReceiptImage(reader.result) &&
-        reader.result.startsWith('data:image/jpeg;base64,/9j/') ? reader.result : null);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    }), 4_000);
+    const reader = new FileReader();
+    try {
+      return await waitForPhoto(new Promise((resolve, reject) => {
+        reader.onload = () => resolve(ReceiptCore.isReceiptImage(reader.result) &&
+          reader.result.startsWith('data:image/jpeg;base64,/9j/') ? reader.result : null);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      }), 4_000, null, signal);
+    } finally {
+      if (reader.readyState === FileReader.LOADING) reader.abort();
+    }
   }
 
-  async function attachmentImage(canvas, image) {
+  async function attachmentImage(canvas, image, signal) {
     const longest = Math.max(image.width, image.height);
     for (const limit of [2000, 1500, 1125, 840, 630, 470, 350]) {
       try {
@@ -308,31 +327,35 @@
     }
     try {
       if (typeof canvas.toBlob === 'function' && renderPhoto(canvas, image, Math.min(1, 1125 / longest))) {
-        const jpeg = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .7)), 4_000);
-        const data = await jpegDataURL(jpeg);
+        const jpeg = await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .7)), 4_000, null, signal);
+        const data = await jpegDataURL(jpeg, signal);
         if (data) return data;
       }
     } catch {
+      signal.throwIfAborted();
       // 若原始 JPEG 已符合附件上限，可以直接沿用。
     }
     return null;
   }
 
-  async function preparePhoto(image, file, allowOriginal = false) {
+  async function preparePhoto(image, file, signal, allowOriginal = false) {
     if (!image.width || !image.height) throw Error('無法讀取照片尺寸。');
     const canvas = document.createElement('canvas');
     try {
-      const attachment = await attachmentImage(canvas, image) || (allowOriginal && await jpegDataURL(file));
+      const attachment = await attachmentImage(canvas, image, signal) || (allowOriginal && await jpegDataURL(file, signal));
+      signal.throwIfAborted();
       if (!attachment) return null;
       const pixels = image.width * image.height;
       let source = file;
       if (pixels > 16_000_000 || file.size > 20 * 1024 * 1024) {
+        if (isIPhone) return { attachment, source: null };
         const scale = Math.min(1, 4096 / Math.max(image.width, image.height), Math.sqrt(8_000_000 / pixels));
         try {
           source = renderPhoto(canvas, image, scale)
-            ? await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9)), 4_000)
+            ? await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9)), 4_000, null, signal)
             : null;
         } catch {
+          signal.throwIfAborted();
           source = null;
         }
         if (!source?.size) source = photoBlob(attachment);
@@ -343,22 +366,17 @@
     }
   }
 
-  async function imageData(file) {
-    const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
-    if (!isImage) throw Error('請選擇圖片檔案。');
-    if (file.size > 64 * 1024 * 1024) throw Error('原始照片超過 64 MB，請選擇較小的圖片。');
-    if (typeof createImageBitmap === 'function') {
-      let bitmap;
-      try {
-        bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close());
-        const photo = await preparePhoto(bitmap, file);
-        if (photo) return photo;
-      } catch {
-        // 點陣圖解碼或縮圖失敗時，改用瀏覽器的圖片元素。
-      } finally {
-        bitmap?.close();
-      }
+  async function bitmapPhoto(file, signal) {
+    if (typeof createImageBitmap !== 'function') return null;
+    const bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close(), signal);
+    try {
+      return await preparePhoto(bitmap, file, signal);
+    } finally {
+      bitmap.close();
     }
+  }
+
+  async function elementPhoto(file, signal, timeout) {
     const url = URL.createObjectURL(file);
     const image = new Image();
     try {
@@ -368,18 +386,39 @@
       });
       image.src = url;
       try {
-        await waitForPhoto(loaded || image.decode(), 10_000);
+        await waitForPhoto(loaded || image.decode(), timeout, null, signal);
       } catch (error) {
-        if (error?.message?.includes('逾時')) throw error;
+        if (signal.aborted || error?.message?.includes('逾時')) throw error;
         throw Error('無法讀取圖片，請改用 JPEG 或 PNG。');
       }
-      const photo = await preparePhoto(image, file, true);
+      const photo = await preparePhoto(image, file, signal, true);
       if (!photo) throw Error('無法縮小發票照片，請裁切明細範圍或改用較小的 JPEG 或 PNG。');
       return photo;
     } finally {
       image.onload = image.onerror = null;
+      image.removeAttribute?.('src');
       URL.revokeObjectURL(url);
     }
+  }
+
+  async function imageData(file, signal) {
+    const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
+    if (!isImage) throw Error('請選擇圖片檔案。');
+    if (file.size > 64 * 1024 * 1024) throw Error('原始照片超過 64 MB，請選擇較小的圖片。');
+    if (isIPhone) {
+      try {
+        return await elementPhoto(file, signal, 3_000);
+      } catch (error) {
+        signal.throwIfAborted();
+        const photo = await bitmapPhoto(file, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (photo) return photo;
+        throw error;
+      }
+    }
+    const photo = await bitmapPhoto(file, signal).catch(() => null);
+    signal.throwIfAborted();
+    return photo || elementPhoto(file, signal, 10_000);
   }
 
   function photoBlob(data) {
@@ -432,12 +471,13 @@
     const input = event.target;
     const file = input.files?.[0];
     if (!file || busy || draft) return;
-    const current = { cancelled: false };
+    const controller = new AbortController();
+    const current = { cancelled: false, cancel: () => controller.abort() };
     job = current;
     setBusy(true);
-    message('正在準備照片…');
+    message('正在讀取照片並建立預覽…');
     try {
-      const { attachment: image, source } = await imageData(file);
+      const { attachment: image, source } = await imageData(file, controller.signal);
       if (current.cancelled) return;
       sourcePhoto = source;
       draft = { image, name: file.name.slice(0, 100), id: 'r' + crypto.randomUUID(), createdAt: Date.now() };

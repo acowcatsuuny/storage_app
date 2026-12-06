@@ -621,7 +621,7 @@ test('桌面與 iPhone 預設啟動 Tesseract.js，並可改用 PaddleOCR', asyn
 });
 
 test('點陣圖可解碼但畫布拒絕繪圖時，改用圖片元素完成發票預覽', async t => {
-  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  const { w, $, dom, choose } = setup();
   t.after(() => dom.window.close());
   let closed = false;
   const bitmap = { width: 4032, height: 3024, close() { closed = true; } };
@@ -660,4 +660,43 @@ test('畫布無法直接輸出 JPEG 資料網址時，改以 Blob 建立可儲�
   assert.equal($('receiptPreview').getAttribute('src'), image);
   $('receiptSaveAttachment').click();
   assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
+});
+
+test('停止讀取會立即釋放照片網址，遲到的解碼不會覆蓋重選的照片', async t => {
+  const { w, $, dom, choose } = setup();
+  t.after(() => dom.window.close());
+  const revoked = [];
+  w.URL.revokeObjectURL = url => revoked.push(url);
+  let finishOldDecode;
+  const NativeImage = w.Image;
+  w.Image = class extends NativeImage {
+    decode() { return new Promise(resolve => { finishOldDecode = resolve; }); }
+  };
+  await choose();
+  assert.equal($('discardReceipt').textContent, '停止讀取照片');
+  $('discardReceipt').click();
+  await flush();
+  assert.deepEqual(revoked, ['blob:test']);
+  assert.equal($('receiptFile').disabled, false);
+  w.Image = NativeImage;
+  const nextImage = 'data:image/jpeg;base64,/9j/AAA=';
+  w.HTMLCanvasElement.prototype.toDataURL = () => nextImage;
+  await choose();
+  finishOldDecode();
+  await flush();
+  assert.equal($('receiptPreview').getAttribute('src'), nextImage);
+});
+
+test('iPhone 選圖優先用圖片元素，大圖可直接預覽而無須等待第二次壓縮', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  let bitmapCalls = 0, encodeCalls = 0;
+  w.createImageBitmap = () => { bitmapCalls++; return new Promise(() => {}); };
+  w.Image = class { width = 8064; height = 6048; async decode() {} };
+  w.HTMLCanvasElement.prototype.toBlob = () => { encodeCalls++; };
+  await choose();
+  assert.equal($('receiptPreview').getAttribute('src'), image);
+  assert.equal($('recognizeReceipt').disabled, false);
+  assert.equal(bitmapCalls, 0);
+  assert.equal(encodeCalls, 0);
 });
