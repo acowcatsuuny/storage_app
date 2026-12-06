@@ -109,6 +109,8 @@ test('照片背景有明確的紙張邊界時可縮小辨識範圍，滿版影�
 
 test('只有發票證明聯時不把隨機碼、總額和條碼周邊雜訊列為商品', () => {
   const proof = ['7-ELEVEN', '電子發票證明聯', '和]隨機碼:7439 總計:39 1', '麵包店 39', '區1', '慈愛 902805 序008520 機1'];
+  assert.equal(core.isProofOnly(proof.join('\n')), true);
+  assert.equal(core.isProofOnly([...proof, '交易明細', '牛奶 2 50 100'].join('\n')), false);
   assert.deepEqual(core.parseText(proof.join('\n')), []);
   assert.deepEqual(core.parseText([...proof, '交易明細', '牛奶 2 50 100'].join('\n')), [
     { name: '牛奶', qty: 2, price: 50, selected: false }
@@ -124,4 +126,49 @@ test('單價乘數量印在品名前時可核對金額，並忽略小計和付�
   assert.deepEqual(core.parseText('39 X 3\n杯子 117 TX'), [
     { name: '杯子', qty: 3, price: 39, selected: false }
   ]);
+});
+
+test('發票品名和數量單價分行時，以算式總額核對商品，略過付款', () => {
+  const receipt = '項目 數量 金額\n珍珠奶茶(冰)-中\n40 x 2 80TX\n小計金額 80\n付台幣 $80';
+  assert.deepEqual(core.parseText(receipt), [
+    {name:'珍珠奶茶(冰)-中',qty:2,price:40,selected:false}
+  ]);
+  assert.deepEqual(core.parseText('電器周邊\n1*2,380 2,380 TX'), [
+    {name:'電器周邊',qty:1,price:2380,selected:false}
+  ]);
+});
+
+test('可讀同列乘法、促銷稅別以及貨號後的數量列', () => {
+  const receipt = '玩具Toys 1,125 ×1 1,125TX\n小計 1,125\n現金 1200';
+  assert.deepEqual(core.parseText(receipt), [
+    {name:'玩具Toys',qty:1,price:1125,selected:false}
+  ]);
+  assert.deepEqual(core.parseText('銷貨明細表\n09000-SPAO 590@\n1Q 590TX\n小計 590'), [
+    {name:'09000-SPAO',qty:1,price:590,selected:false}
+  ]);
+  assert.deepEqual(core.parseText('| PLUS 修正內帶 $19TX |!\nP.C柯比乾酪切片 159促T\n合計 178'), [
+    {name:'PLUS 修正內帶',qty:1,price:19,selected:false},
+    {name:'P.C柯比乾酪切片',qty:1,price:159,selected:false}
+  ]);
+});
+
+test('影像重讀優先採用單價乘數量能核對、且品名清楚的結果', () => {
+  const clear = '電器周邊\n\n1*2,380 2,380 TX\n小計 2,380';
+  const noisy = 'D L: 2211\nCWB 1000\nABC 410\nEE 590';
+  assert.deepEqual(core.parseText(clear), [
+    {name:'電器周邊',qty:1,price:2380,selected:false}
+  ]);
+  assert(core.receiptTextScore(clear) > core.receiptTextScore(noisy));
+});
+
+test('貨號單價可核對 1Q 被讀成 10 的數量格式', () => {
+  assert.deepEqual(core.parseText('銷貨明細表\n09000-SPAO 590@\nI 10 590TX\n小計 590'), [
+    {name:'09000-SPAO',qty:1,price:590,selected:false}
+  ]);
+});
+
+test('核對後的算式相同時，優先採用沒有行首雜訊的品名', () => {
+  const clear = '珍珠奶茶(冰)-中\n40 x 2 80TX';
+  const noisy = 'hi 珍珠奶茶(冰) 中\n40 x 2 80TX\n小計金額 80';
+  assert(core.receiptTextScore(clear) > core.receiptTextScore(noisy));
 });

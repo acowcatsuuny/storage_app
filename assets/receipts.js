@@ -5,6 +5,7 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   let app;
   let draft = null;
+  let sourcePhoto = null;
   let job = null;
   let busy = false;
 
@@ -127,6 +128,7 @@
     try {
       const image = await imageData(file);
       if (current.cancelled) return;
+      sourcePhoto = file;
       draft = { image, name: file.name.slice(0, 100), id: 'r' + crypto.randomUUID(), createdAt: Date.now() };
       $('receiptPreview').src = image;
       $('receiptReview').classList.remove('hidden');
@@ -151,18 +153,26 @@
     try {
       const text = await new Promise((resolve, reject) => {
         current.cancel = () => reject(Error('已停止辨識'));
-        timer = setTimeout(() => reject(Error('辨識逾時，請裁切清晰的發票照片後重試')), 180_000);
+        let partial;
+        timer = setTimeout(() => {
+          if (partial !== undefined) resolve(partial);
+          else reject(Error('辨識逾時，請裁切清晰的發票照片後重試'));
+        }, 180_000);
         const version = document.documentElement.dataset.appVersion;
         const url = new URL('assets/receipt-ocr-worker.js?v=' + encodeURIComponent(version), document.baseURI);
         current.worker = new Worker(url);
         current.worker.onmessage = event => {
           if (current.cancelled) return;
+          if (event.data.type === 'partial') {
+            partial = event.data.text;
+            message('正在重讀照片並核對商品明細…');
+          }
           if (event.data.type === 'result') resolve(event.data.text);
           if (event.data.type === 'error') reject(Error('辨識未完成'));
           if (event.data.type === 'progress') message(`正在辨識文字…${Math.round(event.data.progress * 100)}%`);
         };
         current.worker.onerror = () => reject(Error('無法載入辨識引擎'));
-        current.worker.postMessage({ image: draft.image });
+        current.worker.postMessage({ image: draft.image, sourcePhoto });
       });
       if (current.cancelled) return;
       $('receiptRawText').value = text.slice(0, 30_000);
@@ -194,6 +204,7 @@
     if (job) { job.cancelled = true; job.cancel?.(); }
     job = null;
     draft = null;
+    sourcePhoto = null;
     $('receiptReview').classList.add('hidden');
     $('receiptPreview').removeAttribute('src');
     $('receiptRows').replaceChildren();
