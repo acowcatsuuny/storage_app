@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.20.1">
+<html lang="zh-Hant" data-app-version="v1.21.0">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -12,7 +12,7 @@
   <button class="counter" type="button" data-view="home" aria-label="查看重要物品" aria-current="page"><strong id="favoriteCount">0</strong><span>重要物品</span></button>
   <button class="counter" type="button" data-view="inventory" aria-label="查看全部庫存"><strong id="totalCount">0</strong><span>庫存品項</span></button><button class="counter danger" type="button" data-view="shop" aria-label="查看需要補貨的購物清單"><strong id="lowCount">0</strong><span>需要補貨</span></button><button class="counter" type="button" data-action="soon" aria-label="查看到期提醒物品"><strong id="soonCount">0</strong><span>到期提醒</span></button></div></header>
 <main class="main">
-<section class="screen show" id="homeScreen"><div class="section-heading"><h2>重要物品</h2></div><details class="banner green home-guide">
+<section class="screen show" id="homeScreen"><div class="section-heading"><h2>重要物品</h2><button class="action line" type="button" id="openHomeStorage">收納視圖</button></div><details class="banner green home-guide">
   <summary>使用說明</summary>
   <ol>
     <li>點底部「新增」登記物品，輸入目前數量和補貨門檻。</li>

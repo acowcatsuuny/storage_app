@@ -228,3 +228,18 @@ test('可設定不同層數，縮減後物品顯示在最後一層，恢復層�
   const settings = JSON.parse(window.localStorage.getItem('daily_pantry_cabinet_settings_v1'));
   assert.equal(settings[0][1].shelfCount, 5);
 });
+
+test('重要物品可直接開啟收納視圖，重複進入仍顯示收納視圖', t => {
+  const { document, $ } = setup(t);
+  const home = document.querySelector('.summary [data-view="home"]');
+  document.querySelector('.summary [data-action="soon"]').click();
+  home.click();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    $('openHomeStorage').click();
+    assert($('inventoryScreen').classList.contains('show'));
+    assert.equal($('cabinetPanel').hidden, false);
+    assert.equal($('pageTitle').textContent, '收納視圖');
+    assert.equal($('statusFilterBadge').textContent, '');
+    home.click();
+  }
+});

@@ -499,6 +499,11 @@ for (const button of cabinetPanel.querySelectorAll('[data-cabinet-step]')) {
   });
 }
 $('inventoryViewToggle').addEventListener('click', toggleInventoryView);
+$('openHomeStorage').addEventListener('click', () => {
+  statusFilter = '';
+  if (!inventoryCabinets) showInventoryView(true);
+  nav('inventory');
+});
 $('addCabinet').addEventListener('click', () => configureCabinet());
 $('addStoragePlace').addEventListener('click', () => createLocation(location => { cabinetLocation = location; }));
 
