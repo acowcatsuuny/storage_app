@@ -67,7 +67,9 @@
     if (text && Object.hasOwn(engineNames, resultEngine)) {
       showResultSource({ engine: resultEngine, text, needsReview: needsOCRReview(text, ReceiptCore.parseText(text)) });
     }
-    const recoveryMessage = recoverWithTesseract ? '已切換為 Tesseract.js，可重新辨識。' : '可重新辨識或繼續編輯。';
+    const recoveryMessage = recoverWithTesseract
+      ? '已預選 Tesseract.js，也可改選 PaddleOCR（輕量模式）重試。'
+      : '可重新辨識或繼續編輯。';
     message(interruptedOCR
       ? '上次辨識中斷。已恢復照片和已有文字。' + recoveryMessage
       : '已恢復上次的發票草稿。');
@@ -98,8 +100,12 @@
     const source = $('receiptResultSource');
     source.hidden = !result;
     source.classList.toggle('receipt-error', !!result?.needsReview);
+    const retryHint = isIPhone && result?.engine === 'tesseract' && $('receiptEngine').value === 'paddle'
+      ? '可按「開始辨識／重新辨識」再試 PaddleOCR 輕量模式。'
+      : '';
+    const reviewHint = result?.needsReview ? '品名或金額有待核對，請先修正再整理。' : '';
     source.textContent = result
-      ? `辨識來源：${engineNames[result.engine]}${result.needsReview ? '。品名或金額有待核對，請先修正再整理。' : ''}`
+      ? `辨識來源：${engineNames[result.engine]}${reviewHint || retryHint ? '。' : ''}${reviewHint}${retryHint}`
       : '';
   }
 
@@ -539,7 +545,7 @@
           else reject(Error(timeout));
         }, 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
-        const start = engine => {
+        const start = (engine, retry = false) => {
           const enhanced = engine !== 'tesseract';
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
@@ -550,6 +556,11 @@
             if (!enhanced) { reject(Error(reason)); return; }
             current.worker?.terminate();
             current.worker = null;
+            if (engine === 'tiny' && !retry) {
+              message('PaddleOCR 輕量模式未完成，正在重試一次…');
+              start('tiny', true);
+              return;
+            }
             message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
             start('tesseract');
           };
@@ -581,7 +592,7 @@
               if (type === 'error') failed(workerError);
               if (type === 'progress' && partial === undefined) {
                 message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `Tesseract.js 正在辨識…${Math.round(progress * 100)}%`);
-                waitForWorker(35_000);
+                if (!retry) waitForWorker(35_000);
               }
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
@@ -715,7 +726,11 @@
     if (isIPhone) $('receiptPaddleOption').textContent = 'PaddleOCR（輕量模式）';
     else $('receiptLiveTextOption').remove();
     $('receiptEngine').value = 'tesseract';
-    $('receiptEngine').addEventListener('change', () => { setEngine(); checkpoint(); });
+    $('receiptEngine').addEventListener('change', () => {
+      setEngine();
+      showResultSource(lastResult);
+      checkpoint();
+    });
     $('receiptRawText').addEventListener('change', () => checkpoint());
     setEngine();
     wireCrop();

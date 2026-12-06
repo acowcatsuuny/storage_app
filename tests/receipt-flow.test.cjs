@@ -502,7 +502,7 @@ test('4800 萬畫素照片可先縮小供辨識，附件仍可儲存', async t =
   assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
 });
 
-test('iPhone 直接使用 PaddleOCR 輕量模型，失敗則切換 Tesseract.js', async t => {
+test('iPhone 輕量 PaddleOCR 重試一次後仍失敗才切換 Tesseract.js', async t => {
   const { w, $, dom, choose } = setup({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});
   t.after(() => dom.window.close());
   $('receiptEngine').value = 'paddle';
@@ -522,10 +522,37 @@ test('iPhone 直接使用 PaddleOCR 輕量模型，失敗則切換 Tesseract.js'
   $('recognizeReceipt').click();
   await flush();
   assert.deepEqual(workers.map(worker => [worker.script, worker.data.modelSize]),
-    [['receipt-paddle-worker.mjs', 'tiny'], ['receipt-ocr-worker.js', undefined]]);
+    [['receipt-paddle-worker.mjs', 'tiny'], ['receipt-paddle-worker.mjs', 'tiny'], ['receipt-ocr-worker.js', undefined]]);
   assert.equal(workers[0].data.sourcePhoto.size, 4, '輕量引擎應使用已縮小的預覽 JPEG');
   assert(workers.every(worker => worker.terminated));
   assert.match($('receiptResultSource').textContent, /Tesseract\.js/);
+  assert.match($('receiptRawText').value, /收納袋/);
+});
+
+test('iPhone 輕量 PaddleOCR 第二次成功時保留其結果，不啟動 Tesseract.js', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  $('receiptEngine').value = 'paddle';
+  const workers = [];
+  w.Worker = class {
+    constructor(url) {
+      this.script = url.pathname.split('/').at(-1);
+      this.order = workers.push(this);
+    }
+    postMessage(data) {
+      assert.equal(data.modelSize, 'tiny');
+      if (this.order === 2) assert(workers[0].terminated);
+      queueMicrotask(() => this.onmessage({ data: this.order === 1
+        ? { type: 'error' }
+        : { type: 'result', text: '收納袋 49\n合計 49' } }));
+    }
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(workers.map(worker => worker.script), ['receipt-paddle-worker.mjs', 'receipt-paddle-worker.mjs']);
+  assert.match($('receiptResultSource').textContent, /PaddleOCR 輕量模式/);
   assert.match($('receiptRawText').value, /收納袋/);
 });
 
