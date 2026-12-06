@@ -62,11 +62,13 @@ self.onmessage = async ({ data }) => {
       import(coreURL.href)
     ]);
     const asset = async suffix => {
-      const url = await receiptModelURL(model + suffix);
+      const url = await receiptModelURL(model + '_' + suffix, undefined, undefined, status => {
+        if (lightweight) self.postMessage({ type: 'model-status', model: suffix, status });
+      });
       if (url.startsWith('blob:')) modelURLs.push(url);
       return { url };
     };
-    const [detector, recognizer] = await Promise.all([asset('_det'), asset('_rec')]);
+    const [detector, recognizer] = await Promise.all([asset('det'), asset('rec')]);
     engine = await PaddleOCR.create({
       textDetectionModelName: model + '_det',
       textDetectionModelAsset: detector,

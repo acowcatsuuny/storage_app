@@ -1,7 +1,7 @@
 const cacheKey = 'daily-pantry-paddle-models-v1';
 const modelBase = 'https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/';
 
-export async function receiptModelURL(name, cacheStorage = globalThis.caches, fetchModel = globalThis.fetch) {
+export async function receiptModelURL(name, cacheStorage = globalThis.caches, fetchModel = globalThis.fetch, report = () => {}) {
   const url = new URL(name + '_onnx_infer.tar', modelBase).href;
   let cache;
   let response;
@@ -9,14 +9,34 @@ export async function receiptModelURL(name, cacheStorage = globalThis.caches, fe
     cache = await cacheStorage?.open(cacheKey);
     response = await cache?.match(url);
   } catch {
-    // 瀏覽器限制快取時，仍可使用原本的模型網址。
+    cache = null;
   }
-  if (!cache) return url;
+  if (!cache) {
+    report('unavailable');
+    return url;
+  }
 
-  if (!response?.ok) {
+  try {
+    if (response?.ok) {
+      const objectURL = URL.createObjectURL(await response.blob());
+      report('hit');
+      return objectURL;
+    }
+
+    report('fetching');
     response = await fetchModel(url, { cache: 'force-cache' });
     if (!response.ok) throw Error('無法下載辨識模型。');
-    try { await cache.put(url, response.clone()); } catch { /* 快取空間不足時仍可辨識。 */ }
+    let state = 'saved';
+    try {
+      await cache.put(url, response.clone());
+    } catch {
+      state = 'uncached';
+    }
+    const objectURL = URL.createObjectURL(await response.blob());
+    report(state);
+    return objectURL;
+  } catch (error) {
+    report('failed');
+    throw error;
   }
-  return URL.createObjectURL(await response.blob());
 }

@@ -14,6 +14,13 @@
   let nativePreviewURL = '';
   const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
   const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', tesseract: 'Tesseract.js' };
+  const modelLabels = { det: '文字偵測', rec: '文字辨識' };
+  const modelStatusLabels = {
+    checking: '正在檢查快取', hit: '從快取讀取', fetching: '正在取得模型（下載或使用瀏覽器快取）',
+    saved: '本次取得並已存入快取', uncached: '本次取得，未能寫入快取',
+    unavailable: '由瀏覽器載入，無法確認快取', failed: '模型載入失敗', ended: '未完成檢查或取得'
+  };
+  let modelStatus = null;
   let lastResult = null;
   let interruptedOCR = false;
   const draftKey = 'daily_pantry_receipt_draft_v1';
@@ -122,11 +129,32 @@
     });
   }
 
+  function showModelStatus() {
+    const element = $('receiptModelStatus');
+    element.hidden = !isIPhone || $('receiptEngine').value !== 'paddle';
+    element.textContent = modelStatus
+      ? Object.entries(modelLabels).map(([key, label]) => {
+        const { state, fetched } = modelStatus[key];
+        const retryNote = state === 'hit' && fetched ? '（本次辨識曾嘗試取得模型）' : '';
+        return label + modelStatusLabels[state] + retryNote + '。';
+      }).join('')
+      : '開始辨識後會顯示模型的快取狀態。';
+  }
+
+  function finishModelStatus() {
+    if (!modelStatus) return;
+    for (const model of Object.values(modelStatus)) {
+      if (model.state === 'checking' || model.state === 'fetching') model.state = 'ended';
+    }
+    showModelStatus();
+  }
+
   function setEngine() {
     const native = $('receiptEngine').value === 'live-text';
     $('receiptLiveTextHelp').hidden = !native;
     $('recognizeReceipt').textContent = native ? '使用 iPhone 原況文字' : '開始辨識／重新辨識';
     if (!native) clearNativePreview();
+    showModelStatus();
   }
 
   function clearNativePreview() {
@@ -546,6 +574,11 @@
         }, 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
         const start = (engine, retry = false) => {
+          if (engine === 'tiny') {
+            if (!retry) modelStatus = { det: { fetched: false }, rec: { fetched: false } };
+            for (const model of Object.values(modelStatus)) model.state = 'checking';
+            showModelStatus();
+          }
           const enhanced = engine !== 'tesseract';
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
@@ -561,6 +594,7 @@
               start('tiny', true);
               return;
             }
+            if (engine === 'tiny') finishModelStatus();
             message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
             start('tesseract');
           };
@@ -574,7 +608,13 @@
             current.worker = worker;
             worker.onmessage = event => {
               if (current.cancelled || worker !== current.worker) return;
-              const { type, text, progress } = event.data;
+              const { type, text, progress, model, status } = event.data;
+              if (type === 'model-status' && engine === 'tiny' &&
+                  Object.hasOwn(modelStatus, model) && Object.hasOwn(modelStatusLabels, status)) {
+                modelStatus[model].state = status;
+                if (status === 'fetching') modelStatus[model].fetched = true;
+                showModelStatus();
+              }
               if (type === 'partial') {
                 partial = { text, engine };
                 checkpoint(true, text);
@@ -628,7 +668,12 @@
       clearTimeout(timer);
       clearTimeout(engineTimer);
       if (current.worker) current.worker.terminate();
-      if (job === current) { job = null; checkpoint(); setBusy(false); }
+      if (job === current) {
+        if (lightPaddle) finishModelStatus();
+        job = null;
+        checkpoint();
+        setBusy(false);
+      }
     }
   }
 
@@ -652,6 +697,7 @@
     job = null;
     checkpoint();
     setBusy(false);
+    finishModelStatus();
     message('已停止辨識。照片已保留，可重新辨識或手動新增明細。');
   }
 
@@ -661,6 +707,8 @@
     job = null;
     draft = null;
     sourcePhoto = null;
+    modelStatus = null;
+    showModelStatus();
     interruptedOCR = false;
     checkpoint();
     updateCrop(null);

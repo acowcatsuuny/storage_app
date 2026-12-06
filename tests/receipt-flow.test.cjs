@@ -727,3 +727,56 @@ test('iPhone 選圖優先用圖片元素，大圖可直接預覽而無須等待�
   assert.equal(bitmapCalls, 0);
   assert.equal(encodeCalls, 0);
 });
+
+test('輕量 PaddleOCR 分別顯示兩個模型的快取來源與取得狀態', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  await choose();
+  const status = $('receiptModelStatus');
+  assert.equal(status.hidden, true);
+  $('receiptEngine').value = 'paddle';
+  $('receiptEngine').dispatchEvent(new w.Event('change'));
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /開始辨識後/);
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; }
+    postMessage() {}
+    terminate() {}
+  };
+  $('recognizeReceipt').click();
+  await flush();
+  assert.match(status.textContent, /正在檢查快取/);
+  worker.onmessage({ data: { type: 'model-status', model: 'det', status: 'hit' } });
+  worker.onmessage({ data: { type: 'model-status', model: 'rec', status: 'fetching' } });
+  assert.match(status.textContent, /文字偵測從快取讀取/);
+  assert.match(status.textContent, /文字辨識正在取得模型/);
+  worker.onmessage({ data: { type: 'model-status', model: 'rec', status: 'saved' } });
+  worker.onmessage({ data: { type: 'result', text: '收納袋 49' } });
+  await flush();
+  assert.match(status.textContent, /文字辨識本次取得並已存入快取/);
+  $('discardReceipt').click();
+  assert.match(status.textContent, /開始辨識後/);
+});
+
+test('模型載入回報新取得及已命中快取，無法寫入時不宣稱已快取', async () => {
+  const { receiptModelURL } = await import('../assets/receipt-model-cache.mjs');
+  let cached;
+  let writable = true;
+  const statuses = [];
+  const cache = {
+    async match() { return cached?.clone(); },
+    async put(_key, response) { if (!writable) throw Error('quota'); cached = response; }
+  };
+  const model = async () => {
+    const url = await receiptModelURL('PP-OCRv6_tiny_det', { open: async () => cache },
+      async () => new Response('model'), state => statuses.push(state));
+    URL.revokeObjectURL(url);
+  };
+  await model();
+  await model();
+  cached = undefined;
+  writable = false;
+  await model();
+  assert.deepEqual(statuses, ['fetching', 'saved', 'hit', 'fetching', 'uncached']);
+});
