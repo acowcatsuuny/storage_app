@@ -330,10 +330,14 @@ function configureCabinet(id) {
   const current = containersAt(place).find(container => container.id === id);
   if (!place || id === '' || (id && !current)) return;
   dialog(current ? '收納容器設定' : '新增收納容器', `
-    <label for="cabinetName">容器名稱</label><input id="cabinetName" maxlength="32" value="${safe(current?.name)}">
-    <label for="cabinetStyle">類型</label><select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
-      `<option value="${key}" ${key === (current?.style || 'cupboard') ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    <div id="cabinetShelfField"><label for="cabinetShelfCount">層數</label>
+    <div class="field"><label for="cabinetName">容器名稱</label>
+      <input id="cabinetName" maxlength="32" value="${safe(current?.name)}">
+    </div>
+    <div class="field"><label for="cabinetStyle">外觀</label>
+      <select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
+        `<option value="${key}" ${key === (current?.style || 'cupboard') ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    </div>
+    <div class="field" id="cabinetShelfField"><label for="cabinetShelfCount">層數</label>
       <input id="cabinetShelfCount" type="number" min="1" max="${MAX_SHELVES}" step="1" value="${current?.shelfCount || DEFAULT_SHELVES}">
       <p class="tiny">縮減層數後，超出的物品會先顯示在最後一層。恢復層數後，尚未重新移動的物品會回到原層。</p>
     </div>
@@ -343,7 +347,7 @@ function configureCabinet(id) {
       const name = $('cabinetName').value.trim().replace(/\s+/g, ' ');
       const style = $('cabinetStyle').value;
       const error = $('cabinetSettingsError');
-      if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入名稱並選擇類型。'; return; }
+      if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入名稱並選擇外觀。'; return; }
       if (containersAt(place).some(container => container.id !== id && container.name.toLowerCase() === name.toLowerCase())) {
         error.textContent = '這個位置已有同名的收納容器。'; return;
       }
