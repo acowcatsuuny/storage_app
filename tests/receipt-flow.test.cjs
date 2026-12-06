@@ -440,19 +440,17 @@ test('相機照片先選辨識區，Worker 收到裁切影像並保留整張附�
 });
 
 test('下載過的 PaddleOCR 模型下一次從快取讀取', async () => {
-  const { receiptModelURL } = await import('../assets/receipt-model-cache.mjs');
+  const { prepareReceiptModel } = await import('../assets/receipt-model-cache.mjs');
   const entries = new Map();
   const cache = { async match(key) { return entries.get(key)?.clone(); },
     async put(key, response) { entries.set(key, response); } };
   let requests = 0;
   const fetchModel = async () => {requests++;return new Response('model archive');};
   const storage = { async open() { return cache; } };
-  const first = await receiptModelURL('PP-OCRv6_small_det', storage, fetchModel);
-  const second = await receiptModelURL('PP-OCRv6_small_det', storage, fetchModel);
+  await prepareReceiptModel('PP-OCRv6_small_det', storage, fetchModel);
+  const second = await prepareReceiptModel('PP-OCRv6_small_det', storage, fetchModel);
   assert.equal(requests, 1);
-  assert.equal(await (await fetch(second)).text(), 'model archive');
-  URL.revokeObjectURL(first);
-  URL.revokeObjectURL(second);
+  assert.equal(await second.blob.text(), 'model archive');
 });
 
 test('相簿和相機照片壓縮仍過大時會縮小像素，兩個入口都能進入選區', async t => {
@@ -760,7 +758,7 @@ test('輕量 PaddleOCR 分別顯示兩個模型的快取來源與取得狀態', 
 });
 
 test('模型載入回報新取得及已命中快取，無法寫入時不宣稱已快取', async () => {
-  const { receiptModelURL } = await import('../assets/receipt-model-cache.mjs');
+  const { prepareReceiptModel } = await import('../assets/receipt-model-cache.mjs');
   let cached;
   let writable = true;
   const statuses = [];
@@ -769,9 +767,8 @@ test('模型載入回報新取得及已命中快取，無法寫入時不宣稱�
     async put(_key, response) { if (!writable) throw Error('quota'); cached = response; }
   };
   const model = async () => {
-    const url = await receiptModelURL('PP-OCRv6_tiny_det', { open: async () => cache },
+    await prepareReceiptModel('PP-OCRv6_tiny_det', { open: async () => cache },
       async () => new Response('model'), state => statuses.push(state));
-    URL.revokeObjectURL(url);
   };
   await model();
   await model();
@@ -850,4 +847,39 @@ test('可取消模型下載並重試，上一個 Worker 的遲到結果不會影
   assert.equal(workers[1].terminated, undefined);
   assert.equal(button.textContent, '取消下載模型');
   button.click();
+});
+
+test('快取不可用時仍下載模型檔並回報暫存狀態', async () => {
+  const { prepareReceiptModel } = await import('../assets/receipt-model-cache.mjs');
+  const events = [];
+  const model = await prepareReceiptModel('PP-OCRv6_tiny_det', { open: async () => { throw Error('denied'); } },
+    async () => new Response('model'), state => events.push(state));
+  assert.equal(await model.blob.text(), 'model');
+  assert.deepEqual(events, ['fetching', 'uncached']);
+});
+
+test('預下載只有暫存模型時，開始辨識會將兩個模型交給 Worker', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  const workers = [];
+  w.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage(data) { this.data = data; }
+    terminate() {}
+  };
+  $('receiptEngine').value = 'paddle';
+  $('receiptEngine').dispatchEvent(new w.Event('change'));
+  $('receiptDownloadModels').click();
+  const det = new w.Blob(['det']), rec = new w.Blob(['rec']);
+  workers[0].onmessage({ data: { type: 'model-status', model: 'det', status: 'uncached' } });
+  workers[0].onmessage({ data: { type: 'model-status', model: 'rec', status: 'uncached' } });
+  workers[0].onmessage({ data: { type: 'model-file', model: 'det', blob: det } });
+  workers[0].onmessage({ data: { type: 'model-file', model: 'rec', blob: rec } });
+  workers[0].onmessage({ data: { type: 'models-ready' } });
+  assert.match($('receiptModelStatus').textContent, /可開始辨識.*目前頁面/);
+  await choose();
+  $('recognizeReceipt').click();
+  await flush();
+  assert.deepEqual(workers[1].data.models.det, det);
+  assert.deepEqual(workers[1].data.models.rec, rec);
 });

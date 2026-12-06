@@ -48,26 +48,33 @@ self.onmessage = async ({ data }) => {
   let image;
   let contrastImage;
   let bitmap;
-  const modelURLs = [];
+  let phase = 'models';
   try {
     const coreURL = new URL('receipt-core.js', self.location.href);
     coreURL.search = new URL(self.location.href).search;
     const cacheURL = new URL('receipt-model-cache.mjs', coreURL.href);
     cacheURL.search = coreURL.search;
-    const { prepareReceiptModel, receiptModelURL } = await import(cacheURL.href);
-    const loadModel = (suffix, load) => load(model + '_' + suffix, undefined, undefined, status => {
-      self.postMessage({ type: 'model-status', model: suffix, status });
-    });
+    const { prepareReceiptModel } = await import(cacheURL.href);
+    const parts = ['det', 'rec'];
+    const loadModel = async suffix => {
+      const report = status => self.postMessage({ type: 'model-status', model: suffix, status });
+      const held = data.models?.[suffix];
+      if (held instanceof Blob && held.size) {
+        report('memory');
+        return { url: new URL(`cached-paddle-model-${suffix}`, coreURL).href, blob: held };
+      }
+      const asset = await prepareReceiptModel(model + '_' + suffix, undefined, undefined, report);
+      if (!asset.persisted) self.postMessage({ type: 'model-file', model: suffix, blob: asset.blob });
+      return asset;
+    };
     if (data.preloadOnly) {
-      const results = await Promise.allSettled(['det', 'rec'].map(suffix => loadModel(suffix, prepareReceiptModel)));
-      self.postMessage({ type: results.every(result => result.status === 'fulfilled') ? 'models-ready' : 'error' });
+      const results = await Promise.allSettled(parts.map(loadModel));
+      self.postMessage({ type: results.every(result => result.status === 'fulfilled') ? 'models-ready' : 'error', phase });
       return;
     }
-    const [detector, recognizer] = await Promise.all(['det', 'rec'].map(async suffix => {
-      const url = await loadModel(suffix, receiptModelURL);
-      if (url.startsWith('blob:')) modelURLs.push(url);
-      return { url };
-    }));
+    const [detector, recognizer] = await Promise.all(parts.map(loadModel));
+    const modelBlobs = new Map([[detector.url, detector.blob], [recognizer.url, recognizer.blob]]);
+    phase = 'engine';
     self.postMessage({ type: 'models-ready' });
     const [{ PaddleOCR }, { default: openCV }, { Converter }] = await Promise.all([
       import(cdn + '@paddleocr/paddleocr-js@0.4.2/+esm'),
@@ -77,11 +84,18 @@ self.onmessage = async ({ data }) => {
     ]);
     engine = await PaddleOCR.create({
       textDetectionModelName: model + '_det',
-      textDetectionModelAsset: detector,
+      textDetectionModelAsset: { url: detector.url },
       textRecognitionModelName: model + '_rec',
-      textRecognitionModelAsset: recognizer,
+      textRecognitionModelAsset: { url: recognizer.url },
+      fetch: async url => {
+        const blob = modelBlobs.get(url);
+        if (!blob) throw Error('找不到辨識模型。');
+        return new Response(blob);
+      },
       ortOptions: { backend: 'wasm', numThreads: 1, wasmPaths: cdn + 'onnxruntime-web@1.26.0/dist/' }
     });
+    phase = 'photo';
+    self.postMessage({ type: 'phase', phase });
     const cv = openCV instanceof Promise ? await openCV : openCV;
     bitmap = await createImageBitmap(data.sourcePhoto);
     const maxEdge = lightweight ? 2200 : 4096;
@@ -97,6 +111,7 @@ self.onmessage = async ({ data }) => {
     image = cv.matFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
 
     const toTraditional = Converter({ from: 'cn', to: 'tw' });
+    phase = 'recognition';
     self.postMessage({ type: 'progress', progress: .2 });
     const first = await readReceipt(engine, image, toTraditional, lightweight ? 960 : 1200);
     let best = first;
@@ -139,12 +154,11 @@ self.onmessage = async ({ data }) => {
         // 以已完成的辨識結果繼續。
       }
     }
-    if (!best.rows.length && !proofOnly) self.postMessage({ type: 'error' });
+    if (!best.rows.length && !proofOnly) self.postMessage({ type: 'error', phase });
     else self.postMessage({ type: 'result', text: best.text });
   } catch {
-    self.postMessage({ type: 'error' });
+    self.postMessage({ type: 'error', phase });
   } finally {
-    modelURLs.forEach(url => URL.revokeObjectURL(url));
     bitmap?.close();
     contrastImage?.delete();
     image?.delete();

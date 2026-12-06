@@ -18,8 +18,10 @@
   const modelStatusLabels = {
     checking: '正在檢查快取', hit: '從快取讀取', fetching: '正在取得模型（下載或使用瀏覽器快取）',
     saved: '本次取得並已存入快取', uncached: '本次取得，未能寫入快取',
-    unavailable: '由瀏覽器載入，無法確認快取', failed: '模型載入失敗', ended: '未完成檢查或取得'
+    memory: '使用目前頁面已下載的模型', failed: '模型載入失敗', ended: '未完成檢查或取得'
   };
+  const paddlePhases = { models: '模型取得', engine: '引擎初始化', photo: '照片處理', recognition: '文字辨識' };
+  const retainedModels = {};
   let modelStatus = null;
   let modelDownload = null;
   let modelDownloadNotice = '';
@@ -168,6 +170,10 @@
     showModelStatus();
   }
 
+  function keepModelFile({ model, blob }) {
+    if (Object.hasOwn(modelLabels, model) && blob instanceof Blob && blob.size) retainedModels[model] = blob;
+  }
+
   function updateEngineControls() {
     const button = $('receiptDownloadModels');
     button.hidden = $('receiptEngine').value !== 'paddle';
@@ -206,15 +212,18 @@
       worker.onmessage = ({ data }) => {
         if (modelDownload !== current) return;
         if (data.type === 'model-status') handleModelStatus(data);
+        if (data.type === 'model-file') keepModelFile(data);
         if (data.type === 'error') finish(failed);
         if (data.type === 'models-ready') {
           const cached = Object.values(modelStatus).every(({ state }) => state === 'hit' || state === 'saved');
-          finish(cached ? '兩個模型已就緒，可開始辨識。' : '無法確認兩個模型都已留在快取，可再次下載或開始辨識。');
+          finish(cached
+            ? '兩個模型已就緒，可開始辨識。'
+            : '兩個模型已就緒，可開始辨識。部分模型只保留在目前頁面，重新整理後可能需要再下載。');
         }
       };
       worker.onerror = () => finish(failed);
       timer = setTimeout(() => finish('模型下載逾時，可重新下載。'), modelDownloadTimeout);
-      worker.postMessage({ preloadOnly: true, modelSize: isIPhone ? 'tiny' : 'small' });
+      worker.postMessage({ preloadOnly: true, modelSize: isIPhone ? 'tiny' : 'small', models: retainedModels });
     } catch {
       finish(failed);
     }
@@ -646,6 +655,7 @@
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
         const start = (engine, retry = false) => {
           const enhanced = engine !== 'tesseract';
+          let phase = 'models';
           if (enhanced) resetModelStatus(retry);
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
@@ -661,6 +671,7 @@
               start('tiny', true);
               return;
             }
+            modelDownloadNotice = `PaddleOCR 未完成${paddlePhases[phase]}，已改用 Tesseract.js。`;
             finishModelStatus();
             message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
             start('tesseract');
@@ -676,8 +687,11 @@
             worker.onmessage = event => {
               if (current.cancelled || worker !== current.worker) return;
               const { type, text, progress } = event.data;
+              if (enhanced && Object.hasOwn(paddlePhases, event.data.phase)) phase = event.data.phase;
               if (type === 'model-status' && enhanced) handleModelStatus(event.data);
+              if (type === 'model-file' && enhanced) keepModelFile(event.data);
               if (type === 'models-ready' && enhanced) {
+                phase = 'engine';
                 message('模型已載入，正在初始化辨識引擎…');
                 waitForWorker(engine === 'tiny' ? 25_000 : 45_000);
               }
@@ -697,6 +711,7 @@
               if (type === 'result') resolve({ text, engine });
               if (type === 'error') failed(workerError);
               if (type === 'progress' && partial === undefined) {
+                if (enhanced) phase = 'recognition';
                 message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `Tesseract.js 正在辨識…${Math.round(progress * 100)}%`);
                 if (!retry) waitForWorker(35_000);
               }
@@ -704,7 +719,7 @@
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
             waitForWorker(enhanced ? modelDownloadTimeout : 30_000);
             worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
-              ...(enhanced ? { modelSize: engine } : {}) });
+              ...(enhanced ? { modelSize: engine, models: retainedModels } : {}) });
           } catch {
             failed(workerError);
           }
