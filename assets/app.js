@@ -123,6 +123,7 @@ function readCabinetSettings(value) {
     const name = setting.name.trim().slice(0, 32);
     if (name) settings.set(location, { name, style: setting.style,
       ...(validShelfCount(setting.shelfCount) ? { shelfCount: setting.shelfCount } : {}),
+      ...(typeof setting.typeId === 'string' && setting.typeId.startsWith('type:') ? { typeId: setting.typeId } : {}),
       ...(typeof setting.place === 'string' && location.startsWith('container:') ? { place: setting.place } : {}) });
   }
   return settings;
@@ -190,7 +191,7 @@ function shoppingGroups() {
 function status(i){if(Number(i.qty)===0)return ['已用完','out'];if(days(i.expiry)<0)return ['已過期','expired'];if(low(i))return ['需要補貨','low'];if(near(i))return ['即將到期','low'];return ['庫存正常','']}
 function get(id){return stock.find(i=>String(i.id)===String(id))}
 function nav(destination){if(page==='add'&&destination!=='add'){BarcodeLookup.cancel();if(scanState)closeDialog()}if(destination==='add'){editId=null;resetForm();if(page==='inventory'&&inventoryCabinets)updateLocationSelect(cabinetLocation)}if(destination==='detail'&&!get(selected)){destination='inventory'}if(destination==='shop'&&page!=='shop')lastPage=page;page=destination;if(destination==='receipt')ReceiptFeature.refresh();if(destination==='shop'){$('backFromShop').textContent='← 返回'+({home:'重要物品',inventory:'庫存清單',detail:'物品資訊',backup:'資料備份'}[lastPage]||'重要物品')};document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('show',s.id===destination+'Screen'));document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===destination));const titles={home:['重要物品','常用與即將需要補貨的物品，一眼掌握。'],inventory:[inventoryCabinets?'收納視圖':'庫存清單','你擁有的日用品與剩餘數量。'],detail:['物品資訊','查看商品細節、更新數量與期限。'],add:[editId?'編輯物品':'新增物品','新增庫存資訊，從此不再忘記。'],shop:['購物清單','低庫存自動提醒，補貨更有效率。'],backup:['資料備份','保留資料，換裝置也能延續使用。'],receipt:['發票匯入','辨識明細、核對後批次加入庫存。']};$('pageTitle').textContent=titles[destination][0];$('pageSubtitle').textContent=titles[destination][1];render();window.scrollTo({top:0,behavior:'instant'})}
-function row(i){const st=status(i);return `<article class="item ${Number(i.qty)===0?'is-out':low(i)?'is-low':''}"><div class="item-upper"><button class="favorite ${i.favorite?'on':''}" title="${i.favorite?'取消重要物品':'標為重要物品'}" aria-label="${i.favorite?'取消重要物品':'標為重要物品'}：${safe(i.name)}" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★':'☆'}</button><div class="item-name"><div class="item-title">${emojiHtml(i)}${safe(i.name)}</div><div class="item-sub">${safe(i.category)} · ${safe(itemPlaceLabel(i))}</div></div><button class="small-btn" data-action="detail" data-id="${safe(i.id)}">物品資訊 ›</button></div><div class="item-bottom"><span class="status ${st[1]}">${st[0]}${near(i)?' · '+(days(i.expiry)<0?'過期':'剩 '+days(i.expiry)+' 天'):''}</span><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" aria-label="減少 ${safe(i.name)} 數量" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${Number(i.qty)}</span><button data-action="plus" data-id="${safe(i.id)}" aria-label="增加 ${safe(i.name)} 數量">＋</button></div></div><div class="link-row"><button class="small-btn" data-action="shop-item" data-id="${safe(i.id)}">＋ 加入購物清單</button></div></article>`}
+function row(i){const st=status(i);return `<article class="item ${Number(i.qty)===0?'is-out':low(i)?'is-low':''}" data-action="detail" data-id="${safe(i.id)}"><div class="item-upper"><button class="favorite ${i.favorite?'on':''}" title="${i.favorite?'取消重要物品':'標為重要物品'}" aria-label="${i.favorite?'取消重要物品':'標為重要物品'}：${safe(i.name)}" data-action="favorite" data-id="${safe(i.id)}">${i.favorite?'★':'☆'}</button><div class="item-name"><div class="item-title">${emojiHtml(i)}${safe(i.name)}</div><div class="item-sub">${safe(i.category)} · ${safe(itemPlaceLabel(i))}</div></div><button class="small-btn" data-action="detail" data-id="${safe(i.id)}">物品資訊 ›</button></div><div class="item-bottom"><span class="status ${st[1]}">${st[0]}${near(i)?' · '+(days(i.expiry)<0?'過期':'剩 '+days(i.expiry)+' 天'):''}</span><div class="qty-controls"><button data-action="minus" data-id="${safe(i.id)}" aria-label="減少 ${safe(i.name)} 數量" ${Number(i.qty)<=0?'disabled':''}>−</button><span>${Number(i.qty)}</span><button data-action="plus" data-id="${safe(i.id)}" aria-label="增加 ${safe(i.name)} 數量">＋</button></div></div><div class="link-row"><button class="small-btn" data-action="shop-item" data-id="${safe(i.id)}">＋ 加入購物清單</button></div></article>`}
 function cabinetPlaces() {
   return [...allLocations(), ''];
 }
@@ -208,7 +209,7 @@ function containersAt(place) {
   const legacy = cabinetSettings.get(place);
   if (legacy || dedicatedLocations.includes(place) ||
       stock.some(item => (item.location || '') === place && containerOf(item) === 'legacy')) {
-    containers.push({ id: 'legacy', name: legacy?.name || place || '原有層架', style: cabinetStyle(place), shelfCount: legacy?.shelfCount });
+    containers.push({ id: 'legacy', name: legacy?.name || place || '原有層架', style: cabinetStyle(place), shelfCount: legacy?.shelfCount, typeId: legacy?.typeId });
   }
   for (const [id, setting] of cabinetSettings) {
     if (setting.place === place) containers.push({ id, ...setting });
@@ -325,6 +326,28 @@ function showInventoryView(cabinets) {
   $('inventoryViewToggle').textContent = inventoryCabinets ? '庫存清單' : '收納視圖';
 }
 
+function cabinetTypes() {
+  return new Map([
+    ...Object.entries(CABINET_STYLES).map(([id, name]) => [id, { name, style: id }]),
+    ...[...cabinetSettings].filter(([id]) => id.startsWith('type:'))
+  ]);
+}
+
+function saveCabinetSettings(next) {
+  const json = JSON.stringify([...next]);
+  try {
+    if (localStorage.getItem(CABINET_KEY) !== cabinetBaseline) {
+      return '另一個頁面已更新收納設定，請先重新整理。';
+    }
+    localStorage.setItem(CABINET_KEY, json);
+  } catch {
+    return '無法儲存收納設定，請確認瀏覽器儲存空間。';
+  }
+  cabinetSettings = next;
+  cabinetBaseline = json;
+  return '';
+}
+
 function configureCabinet(id) {
   const place = cabinetLocation;
   const current = containersAt(place).find(container => container.id === id);
@@ -334,9 +357,18 @@ function configureCabinet(id) {
       <input id="cabinetName" maxlength="32" value="${safe(current?.name)}">
     </div>
     <div class="field"><label for="cabinetStyle">外觀</label>
-      <select id="cabinetStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
-        `<option value="${key}" ${key === (current?.style || 'cupboard') ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <select id="cabinetStyle"></select>
     </div>
+    <details id="cabinetTypeEditor" class="field">
+      <summary>新增自訂類型</summary>
+      <div class="field"><label for="cabinetTypeName">新類型名稱</label><input id="cabinetTypeName" maxlength="32" placeholder="例如：鞋架"></div>
+      <div class="field"><label for="cabinetBaseStyle">使用哪種外觀</label>
+        <select id="cabinetBaseStyle">${Object.entries(CABINET_STYLES).map(([key, label]) =>
+          `<option value="${key}">${label}</option>`).join('')}</select>
+      </div>
+      <button class="action line" id="saveCabinetType" type="button">儲存自訂類型</button>
+      <p id="cabinetTypeError" role="alert"></p>
+    </details>
     <div class="field" id="cabinetShelfField"><label for="cabinetShelfCount">層數</label>
       <input id="cabinetShelfCount" type="number" min="1" max="${MAX_SHELVES}" step="1" value="${current?.shelfCount || DEFAULT_SHELVES}">
       <p class="tiny">縮減層數後，超出的物品會先顯示在最後一層。恢復層數後，尚未重新移動的物品會回到原層。</p>
@@ -345,9 +377,10 @@ function configureCabinet(id) {
     { label: '取消', onClick: closeDialog },
     { label: '儲存', className: 'solid', onClick: () => {
       const name = $('cabinetName').value.trim().replace(/\s+/g, ' ');
-      const style = $('cabinetStyle').value;
+      const typeId = $('cabinetStyle').value;
+      const style = cabinetTypes().get(typeId)?.style;
       const error = $('cabinetSettingsError');
-      if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入名稱並選擇外觀。'; return; }
+      if (!name || !style) { error.textContent = '請輸入名稱並選擇外觀。'; return; }
       if (containersAt(place).some(container => container.id !== id && container.name.toLowerCase() === name.toLowerCase())) {
         error.textContent = '這個位置已有同名的收納容器。'; return;
       }
@@ -355,25 +388,43 @@ function configureCabinet(id) {
       if (!validShelfCount(shelfCount)) { error.textContent = '請輸入 1 到 ' + MAX_SHELVES + ' 的整數層數。'; return; }
       const key = id === 'legacy' ? place : id || 'container:' + crypto.randomUUID();
       const next = new Map(cabinetSettings).set(key, { name, style,
+        ...(typeId.startsWith('type:') ? { typeId } : {}),
         ...(shelfCount === DEFAULT_SHELVES ? {} : { shelfCount }), ...(id === 'legacy' ? {} : { place }) });
-      const json = JSON.stringify([...next]);
-      try {
-        if (localStorage.getItem(CABINET_KEY) !== cabinetBaseline) {
-          error.textContent = '另一個頁面已更新收納設定，請先重新整理。'; return;
-        }
-        localStorage.setItem(CABINET_KEY, json);
-      } catch { error.textContent = '無法儲存收納設定，請確認瀏覽器儲存空間。'; return; }
-      cabinetSettings = next;
-      cabinetBaseline = json;
+      error.textContent = saveCabinetSettings(next);
+      if (error.textContent) return;
       closeDialog();
       render();
       notify('已儲存收納容器');
     }}
   ]);
   const styleSelect = $('cabinetStyle');
-  const updateShelfField = () => { $('cabinetShelfField').hidden = !hasShelves(styleSelect.value); };
+  const updateShelfField = () => { $('cabinetShelfField').hidden = !hasShelves(cabinetTypes().get(styleSelect.value)?.style); };
+  function updateTypeOptions(wanted) {
+    const types = cabinetTypes();
+    styleSelect.replaceChildren(...[...types].map(([key, type]) => new Option(type.name, key)));
+    if (types.has(wanted)) styleSelect.value = wanted;
+    updateShelfField();
+  }
   styleSelect.addEventListener('change', updateShelfField);
-  updateShelfField();
+  $('saveCabinetType').addEventListener('click', () => {
+    const name = $('cabinetTypeName').value.trim().replace(/\s+/g, ' ');
+    const style = $('cabinetBaseStyle').value;
+    const error = $('cabinetTypeError');
+    if (!name || !Object.hasOwn(CABINET_STYLES, style)) { error.textContent = '請輸入新類型名稱並選擇外觀。'; return; }
+    const normalized = name.normalize('NFKC').toLowerCase();
+    if ([...cabinetTypes().values()].some(type => type.name.normalize('NFKC').toLowerCase() === normalized)) {
+      error.textContent = '已有同名的容器類型。'; return;
+    }
+    const typeId = 'type:' + crypto.randomUUID();
+    error.textContent = saveCabinetSettings(new Map(cabinetSettings).set(typeId, { name, style }));
+    if (error.textContent) return;
+    updateTypeOptions(typeId);
+    $('cabinetTypeName').value = '';
+    $('cabinetTypeEditor').open = false;
+    styleSelect.focus();
+    notify('已儲存自訂類型');
+  });
+  updateTypeOptions(current?.typeId || current?.style || 'cupboard');
   $('cabinetName').focus();
 }
 
@@ -881,7 +932,7 @@ $('importFile').addEventListener('change', async event => {
   }
 });
 $('modalShade').addEventListener('click',e=>{if(e.target===$('modalShade'))closeDialog()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDialog()});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-nav],[data-view],[data-filter],[data-action]');if(!b)return;const {nav:n,view,filter:f,action,id}=b.dataset;if(n){if(n==='inventory')statusFilter='';nav(n);return}if(view){if(view==='inventory')statusFilter='';nav(view);return}if(f){filter=f;render();return}const i=get(id);switch(action){case 'soon':if(inventoryCabinets)showInventoryView(false);statusFilter='expiry';filter='全部';$('searchInput').value='';$('locationFilter').value='全部';nav('inventory');break;case 'clear-status-filter':statusFilter='';render();break;case 'favorite':if(i){i.favorite=!i.favorite;save()}break;case 'minus':change(id,-1);break;case 'plus':change(id,1);break;case 'detail':selected=id;detailReturnPage=page;nav('detail');break;case 'edit':edit(id);break;case 'delete':remove(id);break;case 'remove-photo':removePhoto(i);break;case 'receipt-view':ReceiptFeature.view(id);break;case 'shop-item':if(i)addShopping(i);break;case 'shop-remove':removeShopping(id,b.dataset.auto==='true');break;case 'shop-done':if(b.dataset.auto==='true'){if(i)completeRestock(i)}else{shopping=shopping.filter(s=>String(s.id)!==String(id));save();notify('購物項目已完成')}break;}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-nav],[data-view],[data-filter],[data-action]');if(!b)return;if(b.matches('article.item')&&e.target.closest('button,a,input,select,textarea,summary'))return;const {nav:n,view,filter:f,action,id}=b.dataset;if(n){if(n==='inventory')statusFilter='';nav(n);return}if(view){if(view==='inventory')statusFilter='';nav(view);return}if(f){filter=f;render();return}const i=get(id);switch(action){case 'soon':if(inventoryCabinets)showInventoryView(false);statusFilter='expiry';filter='全部';$('searchInput').value='';$('locationFilter').value='全部';nav('inventory');break;case 'clear-status-filter':statusFilter='';render();break;case 'favorite':if(i){i.favorite=!i.favorite;save()}break;case 'minus':change(id,-1);break;case 'plus':change(id,1);break;case 'detail':selected=id;detailReturnPage=page;nav('detail');break;case 'edit':edit(id);break;case 'delete':remove(id);break;case 'remove-photo':removePhoto(i);break;case 'receipt-view':ReceiptFeature.view(id);break;case 'shop-item':if(i)addShopping(i);break;case 'shop-remove':removeShopping(id,b.dataset.auto==='true');break;case 'shop-done':if(b.dataset.auto==='true'){if(i)completeRestock(i)}else{shopping=shopping.filter(s=>String(s.id)!==String(id));save();notify('購物項目已完成')}break;}}
 );
 BarcodeLookup.init({
   items: () => stock,

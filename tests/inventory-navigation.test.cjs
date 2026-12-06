@@ -243,3 +243,36 @@ test('重要物品可直接開啟收納視圖，重複進入仍顯示收納視�
     home.click();
   }
 });
+
+test('點卡片空白處進入物品資訊，數量按鈕仍可獨立操作', t => {
+  const { document, $ } = setup(t);
+  const card = $('favoriteItems').querySelector('.item');
+  card.querySelector('[data-action=plus]').click();
+  assert($('homeScreen').classList.contains('show'));
+  assert.match($('favoriteItems').querySelector('.qty-controls').textContent, /10/);
+  $('favoriteItems').querySelector('.item-bottom').click();
+  assert($('detailScreen').classList.contains('show'));
+  assert.match($('detailContent').textContent, /牛奶/);
+});
+
+test('容器可新增並選用自訂類型，下一次新增仍可選用', t => {
+  const { window, document, $ } = setup(t);
+  document.querySelector('[data-nav="inventory"]').click();
+  $('locationFilter').value = '廚房';
+  $('inventoryViewToggle').click();
+  $('addCabinet').click();
+  $('cabinetTypeName').value = '工具箱';
+  $('cabinetBaseStyle').value = 'box';
+  $('saveCabinetType').click();
+  const typeId = $('cabinetStyle').value;
+  assert.match(typeId, /^type:/);
+  assert.equal($('cabinetShelfField').hidden, true);
+  $('cabinetName').value = '修理工具箱';
+  $('modalActions').lastElementChild.click();
+  assert.match($('cabinetBody').querySelector('[data-style=box]').textContent, /修理工具箱/);
+  $('addCabinet').click();
+  assert.equal([...$('cabinetStyle').options].find(option => option.value === typeId).textContent, '工具箱');
+  const settings = JSON.parse(window.localStorage.getItem('daily_pantry_cabinet_settings_v1'));
+  assert.deepEqual(settings.find(([id]) => id === typeId)[1], { name: '工具箱', style: 'box' });
+  assert.equal(settings.find(([, value]) => value.name === '修理工具箱')[1].typeId, typeId);
+});
