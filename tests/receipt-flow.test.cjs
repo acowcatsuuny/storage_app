@@ -450,3 +450,49 @@ test('下載過的 PaddleOCR 模型下一次從快取讀取', async () => {
   URL.revokeObjectURL(first);
   URL.revokeObjectURL(second);
 });
+
+test('相簿和相機照片壓縮仍過大時會縮小像素，兩個入口都能進入選區', async t => {
+  for (const id of ['receiptFile', 'receiptCamera']) {
+    const { w, $, dom, choose } = setup();
+    t.after(() => dom.window.close());
+    const attemptedWidths = [];
+    w.createImageBitmap = async () => ({ width: 4032, height: 3024, close() {} });
+    w.HTMLCanvasElement.prototype.toDataURL = function () {
+      attemptedWidths.push(this.width);
+      return this.width > 1500 ? 'data:image/jpeg;base64,' + 'A'.repeat(1_000_000) : image;
+    };
+    await choose(id);
+    assert(attemptedWidths.some(width => width > 1500));
+    assert(attemptedWidths.some(width => width <= 1500));
+    assert.equal($('receiptPreview').getAttribute('src'), image);
+    assert.equal($('receiptCropTools').hidden, id !== 'receiptCamera');
+    assert(!$('receiptMessage').classList.contains('receipt-error'));
+  }
+});
+
+test('4800 萬畫素照片可先縮小供辨識，附件仍可儲存', async t => {
+  const { w, $, dom, choose } = setup();
+  t.after(() => dom.window.close());
+  w.createImageBitmap = async () => ({ width: 8064, height: 6048, close() {} });
+  const scaled = new w.Blob(['reduced image'], { type: 'image/jpeg' });
+  let encodedSize, sourcePhoto;
+  w.HTMLCanvasElement.prototype.toBlob = function (callback) {
+    encodedSize = this.width * this.height;
+    callback(scaled);
+  };
+  w.Worker = class {
+    postMessage(data) {
+      sourcePhoto = data.sourcePhoto;
+      queueMicrotask(() => this.onmessage({ data: { type: 'result', text: '牛奶 50' } }));
+    }
+    terminate() {}
+  };
+  await choose();
+  assert.equal($('recognizeReceipt').disabled, false);
+  $('recognizeReceipt').click();
+  await flush();
+  assert(encodedSize > 0 && encodedSize <= 8_010_000);
+  assert.equal(sourcePhoto, scaled);
+  $('receiptSaveAttachment').click();
+  assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
+});

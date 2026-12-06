@@ -197,11 +197,41 @@
     });
   }
 
+  function renderPhoto(canvas, source, scale) {
+    canvas.width = Math.max(1, Math.round(source.width * scale));
+    canvas.height = Math.max(1, Math.round(source.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) return false;
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    context.globalCompositeOperation = 'destination-over';
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return true;
+  }
+
+  function attachmentImage(canvas, image) {
+    const longest = Math.max(image.width, image.height);
+    for (const limit of [2000, 1500, 1125, 840, 630, 470, 350]) {
+      try {
+        if (!renderPhoto(canvas, image, Math.min(1, limit / longest))) continue;
+        for (const quality of [.8, .5]) {
+          const data = canvas.toDataURL('image/jpeg', quality);
+          if (ReceiptCore.isReceiptImage(data)) return data;
+        }
+      } catch {
+        // 部分瀏覽器的畫布記憶體不足時會拒絕輸出，接著試較小尺寸。
+      }
+    }
+    throw Error('無法建立發票照片預覽，請重新選取照片。');
+  }
+
   async function imageData(file) {
     const isImage = file.type ? file.type.startsWith('image/') : /\.(?:jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
-    if (!isImage || file.size > 20 * 1024 * 1024) throw Error('請選擇 20 MB 以內的圖片');
+    if (!isImage) throw Error('請選擇圖片檔案。');
+    if (file.size > 64 * 1024 * 1024) throw Error('原始照片超過 64 MB，請選擇較小的圖片。');
     let bitmap;
     let url;
+    const canvas = document.createElement('canvas');
     try {
       if (typeof createImageBitmap === 'function') {
         try {
@@ -228,23 +258,27 @@
           image.onload = image.onerror = null;
         }
       }
-      if (!image.width || !image.height || image.width * image.height > 40_000_000) throw Error('圖片尺寸過大，請先縮小後重試');
-      const scale = Math.min(1, 2000 / Math.max(image.width, image.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(image.width * scale);
-      canvas.height = Math.round(image.height * scale);
-      const context = canvas.getContext('2d');
-      if (!context) throw Error('此瀏覽器無法處理照片，請換瀏覽器重試');
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      // 只將透明處補白，保留原本紙張與筆畫的像素。
-      context.globalCompositeOperation = 'destination-over';
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      let data = canvas.toDataURL('image/jpeg', 0.8);
-      if (data.length > 1_000_000) data = canvas.toDataURL('image/jpeg', 0.5);
-      if (!ReceiptCore.isReceiptImage(data)) throw Error('圖片壓縮後仍過大，請裁切發票範圍後重試');
-      return data;
+      if (!image.width || !image.height) throw Error('無法讀取照片尺寸。');
+      const attachment = attachmentImage(canvas, image);
+      const pixels = image.width * image.height;
+      let source = file;
+      if (pixels > 16_000_000 || file.size > 20 * 1024 * 1024) {
+        const scale = Math.min(1, 4096 / Math.max(image.width, image.height), Math.sqrt(8_000_000 / pixels));
+        try {
+          source = renderPhoto(canvas, image, scale)
+            ? await waitForPhoto(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9)), 4_000)
+            : null;
+        } catch {
+          source = null;
+        }
+        if (!source?.size) {
+          const bytes = Uint8Array.from(atob(attachment.slice(attachment.indexOf(',') + 1)), char => char.charCodeAt(0));
+          source = new Blob([bytes], { type: 'image/jpeg' });
+        }
+      }
+      return { attachment, source };
     } finally {
+      canvas.width = canvas.height = 0;
       bitmap?.close();
       if (url) URL.revokeObjectURL(url);
     }
@@ -289,9 +323,9 @@
     setBusy(true);
     message('正在準備照片…');
     try {
-      const image = await imageData(file);
+      const { attachment: image, source } = await imageData(file);
       if (current.cancelled) return;
-      sourcePhoto = file;
+      sourcePhoto = source;
       draft = { image, name: file.name.slice(0, 100), id: 'r' + crypto.randomUUID(), createdAt: Date.now() };
       $('receiptPreview').src = image;
       $('receiptReview').classList.remove('hidden');
