@@ -78,11 +78,23 @@
 
   async function imageData(file) {
     if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) throw Error('請選擇 20 MB 以內的圖片');
-    const url = URL.createObjectURL(file);
+    let bitmap;
+    let url;
     try {
-      const image = new Image();
-      image.src = url;
-      try { await image.decode(); } catch { throw Error('無法讀取圖片，請改用 JPEG 或 PNG'); }
+      if (typeof createImageBitmap === 'function') {
+        try {
+          bitmap = await createImageBitmap(file);
+        } catch {
+          // 某些瀏覽器可用 Image 讀取點陣圖解碼器尚未支援的照片格式。
+        }
+      }
+      let image = bitmap;
+      if (!image) {
+        url = URL.createObjectURL(file);
+        image = new Image();
+        image.src = url;
+        try { await image.decode(); } catch { throw Error('無法讀取圖片，請改用 JPEG 或 PNG'); }
+      }
       if (!image.width || !image.height || image.width * image.height > 40_000_000) throw Error('圖片尺寸過大，請先縮小後重試');
       const scale = Math.min(1, 2000 / Math.max(image.width, image.height));
       const canvas = document.createElement('canvas');
@@ -90,15 +102,18 @@
       canvas.height = Math.round(image.height * scale);
       const context = canvas.getContext('2d');
       if (!context) throw Error('此瀏覽器無法處理照片，請換瀏覽器重試');
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // 只將透明處補白，保留原本紙張與筆畫的像素。
+      context.globalCompositeOperation = 'destination-over';
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       let data = canvas.toDataURL('image/jpeg', 0.8);
       if (data.length > 1_000_000) data = canvas.toDataURL('image/jpeg', 0.5);
       if (!ReceiptCore.isReceiptImage(data)) throw Error('圖片壓縮後仍過大，請裁切發票範圍後重試');
       return data;
     } finally {
-      URL.revokeObjectURL(url);
+      bitmap?.close();
+      if (url) URL.revokeObjectURL(url);
     }
   }
 

@@ -206,3 +206,19 @@ test('辨識後可只存附件，稍後匯入共用同一張照片，備份也�
   assert.equal(stored()[0].receiptId, attachment.id);
   assert.deepEqual(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1')), [attachment]);
 });
+
+test('發票照片使用解碼後的點陣圖縮放，並在準備完成後釋放圖片', async () => {
+  const { w, $, dom, choose } = setup();
+  let drawn;
+  let closed = false;
+  const bitmap = { width: 4080, height: 3060, close() { closed = true; } };
+  w.createImageBitmap = async () => bitmap;
+  w.HTMLCanvasElement.prototype.getContext = function () {
+    return { fillRect() {}, drawImage(source) { drawn = [source, this.canvas.width, this.canvas.height]; }, canvas: this };
+  };
+  await choose();
+  assert.deepEqual(drawn, [bitmap, 2000, 1500]);
+  assert.equal(closed, true);
+  assert.equal($('recognizeReceipt').disabled, false);
+  dom.window.close();
+});
