@@ -958,9 +958,10 @@ BarcodeLookup.init({
     else suggestEmoji();
   }
 });
-ReceiptFeature.init({
+const restoredReceipt = ReceiptFeature.init({
   categories: allCategories, locations: allLocations, locationLabel, receipts: () => receipts,
   importBatch: importReceiptBatch, saveAttachment: saveReceiptAttachment, dialog, closeDialog, notify
 });
-render();
+if (restoredReceipt) nav('receipt');
+else render();
 })();

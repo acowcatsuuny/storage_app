@@ -15,11 +15,58 @@
   const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
   const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', backup: 'Tesseract 備用引擎' };
   let lastResult = null;
+  let interruptedOCR = false;
+  const draftKey = 'daily_pantry_receipt_draft_v1';
   const wholePhoto = { left: 0, top: 0, right: 100, bottom: 100 };
 
   function message(text, error = false) {
     $('receiptMessage').textContent = text;
     $('receiptMessage').classList.toggle('receipt-error', error);
+  }
+
+  function checkpoint(recognizing = false, partialText = '') {
+    try {
+      if (!draft) {
+        sessionStorage.removeItem(draftKey);
+        return;
+      }
+      sessionStorage.setItem(draftKey, JSON.stringify({
+        draft, crop, engine: $('receiptEngine').value,
+        text: ($('receiptRawText').value || partialText).slice(0, 30_000),
+        result: lastResult?.engine, interrupted: recognizing || interruptedOCR
+      }));
+    } catch {
+      // 無法使用工作階段儲存時，仍可在目前頁面操作。
+    }
+  }
+
+  function restoreDraft() {
+    let saved;
+    let receipt;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(draftKey));
+      if (!saved) return false;
+      [receipt] = ReceiptCore.validateReceipts([saved.draft]);
+    } catch {
+      checkpoint();
+      return false;
+    }
+    draft = receipt;
+    interruptedOCR = saved.interrupted === true;
+    $('receiptPreview').src = draft.image;
+    $('receiptReview').classList.remove('hidden');
+    if (isIPhone && saved.engine === 'paddle') $('receiptEngine').value = 'paddle';
+    setEngine();
+    updateCrop(saved.crop || null);
+    const text = typeof saved.text === 'string' ? saved.text.slice(0, 30_000) : '';
+    $('receiptRawText').value = text;
+    if (text && Object.hasOwn(engineNames, saved.result)) {
+      showResultSource({ engine: saved.result, text, needsReview: needsOCRReview(text, ReceiptCore.parseText(text)) });
+    }
+    message(interruptedOCR
+      ? '上次辨識中斷。已恢復照片和已有文字，可重新辨識或繼續編輯。'
+      : '已恢復上次的發票草稿。');
+    return true;
   }
 
   function attachmentSaved() {
@@ -138,8 +185,8 @@
       updateCrop(rect);
     });
     $('receiptEditCrop').addEventListener('click', () => editCrop(true));
-    $('receiptCropDone').addEventListener('click', () => editCrop(false));
-    $('receiptCropReset').addEventListener('click', () => { updateCrop(null); editCrop(false); });
+    $('receiptCropDone').addEventListener('click', () => { editCrop(false); checkpoint(); });
+    $('receiptCropReset').addEventListener('click', () => { updateCrop(null); editCrop(false); checkpoint(); });
   }
 
   function setBusy(value) {
@@ -293,8 +340,7 @@
           source = null;
         }
         if (!source?.size) {
-          const bytes = Uint8Array.from(atob(attachment.slice(attachment.indexOf(',') + 1)), char => char.charCodeAt(0));
-          source = new Blob([bytes], { type: 'image/jpeg' });
+          source = photoBlob(attachment);
         }
       }
       return { attachment, source };
@@ -305,9 +351,15 @@
     }
   }
 
+  function photoBlob(data) {
+    const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), char => char.charCodeAt(0));
+    return new Blob([bytes], { type: 'image/jpeg' });
+  }
+
   async function croppedPhoto(file, rect) {
     if (!rect) return file;
     let bitmap;
+    const canvas = document.createElement('canvas');
     try {
       if (typeof createImageBitmap === 'function') {
         try { bitmap = await waitForPhoto(createImageBitmap(file), 4_000, late => late.close()); }
@@ -318,8 +370,9 @@
       if (!width || !height) throw Error('照片預覽尚未載入，請稍候再辨識。');
       const x = Math.floor(width * rect.left / 100), y = Math.floor(height * rect.top / 100);
       const w = Math.ceil(width * rect.right / 100) - x, h = Math.ceil(height * rect.bottom / 100) - y;
-      const scale = Math.min(1, 4096 / Math.max(w, h), Math.sqrt(12_500_000 / (w * h)));
-      const canvas = document.createElement('canvas');
+      const maxEdge = isIPhone ? 3000 : 4096;
+      const maxPixels = isIPhone ? 4_500_000 : 12_500_000;
+      const scale = Math.min(1, maxEdge / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
       canvas.width = Math.max(1, Math.round(w * scale));
       canvas.height = Math.max(1, Math.round(h * scale));
       const context = canvas.getContext('2d');
@@ -331,6 +384,7 @@
       if (!cropped) throw Error('無法裁切照片，請使用整張照片重試。');
       return cropped;
     } finally {
+      canvas.width = canvas.height = 0;
       bitmap?.close();
     }
   }
@@ -357,6 +411,7 @@
       updateCrop(null);
       const camera = input.id === 'receiptCamera';
       editCrop(camera);
+      checkpoint();
       message(camera ? '照片已就緒。請選取辨識範圍，再完成選區。' : '照片已就緒，可選取辨識範圍或直接辨識。');
     } catch (error) {
       if (!current.cancelled) message(error.message || '無法讀取圖片，請改用 JPEG 或 PNG', true);
@@ -379,7 +434,8 @@
     let timer;
     let engineTimer;
     try {
-      const photo = await croppedPhoto(sourcePhoto, crop);
+      checkpoint(!native);
+      const photo = await croppedPhoto(sourcePhoto || photoBlob(draft.image), crop);
       if (current.cancelled) return;
       if (native) {
         clearNativePreview();
@@ -434,6 +490,7 @@
               const { type, text, progress } = event.data;
               if (type === 'partial') {
                 partial = { text, engine };
+                checkpoint(true, text);
                 const rows = ReceiptCore.parseText(text);
                 if (ReceiptCore.receiptBalances(text, rows)) {
                   current.finishEarly = () => resolve({ text, engine });
@@ -454,14 +511,15 @@
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
             waitForWorker({ small: 45_000, tiny: 25_000, backup: 30_000 }[engine]);
             worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
-              ...(enhanced ? { modelSize: engine } : {}) });
+              ...(enhanced ? { modelSize: engine, compactPhoto: isIPhone } : {}) });
           } catch {
             failed(workerError);
           }
         };
-        start(sourcePhoto ? 'small' : 'backup');
+        start(isIPhone && interruptedOCR ? 'tiny' : 'small');
       });
       if (current.cancelled) return;
+      interruptedOCR = false;
       const text = result.text.slice(0, 30_000);
       $('receiptRawText').value = text;
       const rows = ReceiptCore.parseText(text);
@@ -483,7 +541,7 @@
       clearTimeout(timer);
       clearTimeout(engineTimer);
       if (current.worker) current.worker.terminate();
-      if (job === current) { job = null; setBusy(false); }
+      if (job === current) { job = null; checkpoint(); setBusy(false); }
     }
   }
 
@@ -505,6 +563,7 @@
     current.worker = null;
     current.cancel?.();
     job = null;
+    checkpoint();
     setBusy(false);
     message('已停止辨識。照片已保留，可重新辨識或手動新增明細。');
   }
@@ -515,6 +574,8 @@
     job = null;
     draft = null;
     sourcePhoto = null;
+    interruptedOCR = false;
+    checkpoint();
     updateCrop(null);
     editCrop(false);
     showStage('text');
@@ -577,7 +638,8 @@
     $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());
     $('receiptEngineField').hidden = !isIPhone;
     $('receiptEngine').value = isIPhone ? 'live-text' : 'paddle';
-    $('receiptEngine').addEventListener('change', setEngine);
+    $('receiptEngine').addEventListener('change', () => { setEngine(); checkpoint(); });
+    $('receiptRawText').addEventListener('change', () => checkpoint());
     setEngine();
     wireCrop();
     $('recognizeReceipt').addEventListener('click', confirmRecognition);
@@ -616,8 +678,10 @@
       const button = event.target.closest('[data-receipt-id]');
       if (button) view(button.dataset.receiptId);
     });
+    const restored = restoreDraft();
     refresh();
     setBusy(false);
+    return restored;
   }
 
   function parseEditedText() {

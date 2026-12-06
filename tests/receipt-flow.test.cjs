@@ -8,10 +8,11 @@ const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 const flush = () => new Promise(resolve => setTimeout(resolve, 10));
 const image = 'data:image/jpeg;base64,/9j/AA==';
 
-function setup({ userAgent } = {}) {
+function setup({ userAgent, session = [] } = {}) {
   const dom = new JSDOM(source('index.html'), { url: 'https://test.invalid/storage_app/', runScripts: 'outside-only' });
   const w = dom.window;
   w.scrollTo = () => {};
+  for (const [key, value] of session) w.sessionStorage.setItem(key, value);
   if (userAgent) Object.defineProperty(w.navigator, 'userAgent', { value: userAgent });
   w.localStorage.setItem('daily_pantry_wireframe_v1', JSON.stringify([{ id: 'old', name: '既有物品', category: '其他', qty: 7, target: 1, history: [{ type: 'restock', at: 1, quantity: 7, before: 0, after: 7 }] }]));
   w.localStorage.setItem('daily_pantry_pen_emoji_fix_v15', '1');
@@ -541,4 +542,41 @@ test('備用引擎的可疑中文品名先要求校對，人工修正後可整�
   $('receiptRawText').value='收納袋 49\n合計 49';
   $('receiptParseText').click();
   assert.equal($('receiptRows').children.length,1);
+});
+
+test('辨識途中重載會恢復發票和部分文字，iPhone 重試優先使用輕量模型', async t => {
+  const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)';
+  const first = setup({ userAgent });
+  t.after(() => first.dom.window.close());
+  first.$('receiptEngine').value = 'paddle';
+  first.w.Worker = class {
+    postMessage() { this.onmessage({ data: { type: 'partial', text: '收納袋 49' } }); }
+    terminate() {}
+  };
+  await first.choose();
+  first.$('recognizeReceipt').click();
+  await flush();
+  assert.equal(first.$('receiptRawText').value, '');
+  const second = setup({ userAgent, session: Object.entries(first.w.sessionStorage) });
+  t.after(() => second.dom.window.close());
+  assert(second.$('receiptScreen').classList.contains('show'));
+  assert.equal(second.$('receiptPreview').getAttribute('src'), image);
+  assert.equal(second.$('receiptRawText').value, '收納袋 49');
+  assert.match(second.$('receiptMessage').textContent, /中斷/);
+  assert.equal(second.workers.length, 0);
+  let request;
+  second.w.Worker = class {
+    postMessage(data) {
+      request = data;
+      this.onmessage({ data: { type: 'result', text: '收納袋 49\n合計 49' } });
+    }
+    terminate() {}
+  };
+  second.$('recognizeReceipt').click();
+  await flush();
+  assert.equal(request.modelSize, 'tiny');
+  assert.match(second.$('receiptResultSource').textContent, /輕量/);
+  assert.equal(second.stored().length, 1);
+  second.$('discardReceipt').click();
+  assert.equal(second.w.sessionStorage.length, 0);
 });
