@@ -113,21 +113,20 @@
     }
   }
 
-  function unitDetail(line) {
-    const match = line?.match(/^[^\p{L}\d$]{0,8}\$\s*(\d+(?:\.\d{1,2})?)\s*[x×*]\s*(\d+|[Il|\]])\s*$/iu);
-    if (!match) return null;
-    const qty = Number(match[2].replace(/^[Il|\]]$/i, '1'));
-    const price = Number(match[1]);
+  function unitDetail(line, allowBare = false) {
+    const match = line?.match(/^[^\p{L}\d$]{0,8}(\$)?\s*(\d+(?:\.\d{1,2})?)\s*[x×*]\s*(\d+|[Il|\]])\s*$/iu);
+    if (!match || (!match[1] && !allowBare)) return null;
+    const qty = Number(match[3].replace(/^[Il|\]]$/i, '1'));
+    const price = Number(match[2]);
     return Number.isSafeInteger(qty) && qty > 0 && Number.isFinite(price) ? { qty, price } : null;
   }
 
-  function taxDetail(line, nextLine, pairedReceipt) {
+  function taxDetail(line, unit, pairedReceipt) {
     const match = line.match(/^(.+?)(?:\s+|["“”'‘’：:]+)([\d][\dil]{0,9}(?:\.\d{1,2})?)\s*\[?T\s*(?:X|KX?)$/i);
     if (!match) return null;
     const name = match[1].replace(/^[^\p{L}\d]+/u, '').trim();
     const total = Number(match[2].replace(/[il]/gi, '1'));
     if (!/[\p{L}]/u.test(name)) return null;
-    const unit = unitDetail(nextLine);
     const verified = unit && Math.round(unit.qty * unit.price * 100) === Math.round(total * 100);
     return {
       name: name.slice(0, 80),
@@ -137,22 +136,44 @@
     };
   }
 
+  const invoiceProofLine = /電子發票證[明眀]聯|隨機碼\s*[:：]?\s*\d+.*總計\s*[:：]?\s*\d+/;
+  const detailHeading = /^(?:[《〈(（]+)?(?:銷貨|商品|消費|交易)明細/;
+
+  function invoiceWithoutItems(lines) {
+    if (!lines.some(line => invoiceProofLine.test(line))) return false;
+    return !lines.some(line => {
+      if (detailHeading.test(line)) return true;
+      if (taxDetail(line, null, false) || parseProductCodeLine(line, '')) return true;
+      const row = line.match(/^[\p{L}][\p{L}\d ()-]{0,79}\s+(\d+)\s+(\d+(?:\.\d{1,2})?)\s+(\d+(?:\.\d{1,2})?)$/u);
+      return row && Number(row[1]) > 0 && Math.round(Number(row[1]) * Number(row[2]) * 100) === Math.round(Number(row[3]) * 100);
+    });
+  }
+
   function parseText(text) {
     const candidates = [];
     const itemSectionEnd = /^(?:共\s*\d+\s*[項件]\s*小計|合計|總計|總金額|發票金額|TOTAL)\s*[:：]?\s*(?:(?:NT)?\$\s*)?\d+(?:\.\d{1,2})?\s*(?:元)?$/i;
-    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
-    const lines = String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
+    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|找零|找回|現金|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|機號|序號|隨機碼|買方|賣方|品名|品項|項目|款號|貨號|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
+    let lines = String(text).slice(0, 30_000).split(/\r?\n/).map(original =>
       original.normalize('NFKC').trim()
         .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '')
         .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
         .replace(/^[*+&]\d{1,4}\s+(?=[\p{L}])/u, ''));
+    if (invoiceWithoutItems(lines)) return candidates;
+    const heading = lines.findIndex(line => detailHeading.test(line));
+    if (heading > 0 && lines.slice(0, heading).some(line => invoiceProofLine.test(line))) lines = lines.slice(heading + 1);
+    const unitBeforeName = lines.some((line, index) => {
+      const unit = unitDetail(lines[index - 1], true);
+      const candidate = unit && taxDetail(line, unit, true);
+      return candidate && candidate.qty !== '';
+    });
+    const embeddedMetadata = /隨機碼\s*[:：]?\s*\d|(?:^|[\s|\]])(?:發票合計|電子支付|刷卡金額|商店代號|端末機編號)\s*[:：]?\s*\$?\d/;
     // 有多筆明確的商品編號與數量時，單獨出現的數字不算商品。
     const codedReceipt = lines.filter(line => parseProductCodeLine(line, '')).length >= 2;
-    const pairedReceipt = lines.filter(unitDetail).length >= 2;
+    const pairedReceipt = lines.filter(line => unitDetail(line)).length >= 2;
     let pendingName = '';
     for (const [index, line] of lines.entries()) {
       if (candidates.length && itemSectionEnd.test(line)) break;
-      if (!line || metadata.test(line) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line) || /印花|全店積分|福利點|本次點數/.test(line)) {
+      if (!line || embeddedMetadata.test(line) || metadata.test(line.replace(/^[^\p{L}\d]+/u, '')) || /^\d{2,4}[-/年]\d/.test(line) || /[折折扣]扣?\s*-\d/.test(line) || /印花|全店積分|福利點|本次點數/.test(line)) {
         pendingName = '';
         continue;
       }
@@ -163,14 +184,15 @@
         if (candidates.length === MAX_ROWS) break;
         continue;
       }
-      const taxed = taxDetail(line, lines[index + 1], pairedReceipt);
+      const leadingUnit = unitBeforeName ? unitDetail(lines[index - 1], true) : null;
+      const taxed = taxDetail(line, leadingUnit || unitDetail(lines[index + 1]), pairedReceipt || unitBeforeName);
       if (taxed) {
         candidates.push(taxed);
         pendingName = '';
         if (candidates.length === MAX_ROWS) break;
         continue;
       }
-      if (pairedReceipt) continue;
+      if (pairedReceipt || unitBeforeName) continue;
       if (codedReceipt) {
         pendingName = /[\p{L}]/u.test(line) && !/\d{5,}/.test(line) ? line.slice(0, 80) : '';
         continue;

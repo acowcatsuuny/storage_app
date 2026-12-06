@@ -154,7 +154,7 @@
       const rows = ReceiptCore.parseText(text);
       $('receiptRows').replaceChildren();
       rows.forEach(addRow);
-      message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到可辨識的商品明細。可手動新增明細，或只儲存發票附件。');
+      message(rows.length ? `找到 ${rows.length} 項候選明細。請核對後勾選要加入的物品。` : '未找到商品明細。可改選交易明細照片、手動新增明細，或只儲存發票附件。');
     } catch {
       if (!current.cancelled) message('辨識未完成。請確認網路，或手動新增明細後匯入。', true);
     } finally {

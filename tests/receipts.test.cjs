@@ -106,3 +106,22 @@ test('照片背景有明確的紙張邊界時可縮小辨識範圍，滿版影�
   assert(region.y >= 10 && region.y <= 14);
   assert.equal(core.findReceiptRegion(pixels.fill(245), width, height), null);
 });
+
+test('只有發票證明聯時不把隨機碼、總額和條碼周邊雜訊列為商品', () => {
+  const proof = ['7-ELEVEN', '電子發票證明聯', '和]隨機碼:7439 總計:39 1', '麵包店 39', '區1', '慈愛 902805 序008520 機1'];
+  assert.deepEqual(core.parseText(proof.join('\n')), []);
+  assert.deepEqual(core.parseText([...proof, '交易明細', '牛奶 2 50 100'].join('\n')), [
+    { name: '牛奶', qty: 2, price: 50, selected: false }
+  ]);
+});
+
+test('單價乘數量印在品名前時可核對金額，並忽略小計和付款雜訊', () => {
+  const lines = ['宜得利銷貨明細表', '款號 8987521', '349 X 1', '伸縮式洗滌槽置架 深 349TX',
+    'pt 349', 'mp 發票合計: 349', '| 電子支付 347'];
+  assert.deepEqual(core.parseText(lines.join('\n')), [
+    { name: '伸縮式洗滌槽置架深', qty: 1, price: 349, selected: false }
+  ]);
+  assert.deepEqual(core.parseText('39 X 3\n杯子 117 TX'), [
+    { name: '杯子', qty: 3, price: 39, selected: false }
+  ]);
+});
