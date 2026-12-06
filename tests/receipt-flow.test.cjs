@@ -222,3 +222,27 @@ test('發票照片使用解碼後的點陣圖縮放，並在準備完成後釋�
   assert.equal($('recognizeReceipt').disabled, false);
   dom.window.close();
 });
+
+test('主要 OCR 引擎失敗時切換備用 Worker，保留草稿且可正常查看明細', async () => {
+  const { w, $, dom, read, stored } = setup();
+  const created = [];
+  w.Worker = class {
+    constructor(url, options) {
+      this.script = url.pathname;
+      this.type = options?.type;
+      created.push(this);
+    }
+    postMessage() {
+      const data = this.type === 'module' ? { type: 'error' } : { type: 'result', text: '玻璃盆栽 1 49' };
+      queueMicrotask(() => this.onmessage({ data }));
+    }
+    terminate() { this.terminated = true; }
+  };
+  await read();
+  assert.equal(created.length, 2);
+  assert.deepEqual(created.map(worker => worker.script.split('/').at(-1)), ['receipt-paddle-worker.mjs', 'receipt-ocr-worker.js']);
+  assert(created.every(worker => worker.terminated));
+  assert.equal($('receiptRows').querySelector('[data-field="name"]').value, '玻璃盆栽');
+  assert.equal(stored().length, 1);
+  dom.window.close();
+});

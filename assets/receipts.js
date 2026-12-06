@@ -150,6 +150,7 @@
     setBusy(true);
     message('正在下載辨識引擎與語言資料，首次使用需要較長時間…');
     let timer;
+    let engineTimer;
     try {
       const text = await new Promise((resolve, reject) => {
         current.cancel = () => reject(Error('已停止辨識'));
@@ -158,21 +159,42 @@
           if (partial !== undefined) resolve(partial);
           else reject(Error('辨識逾時，請裁切清晰的發票照片後重試'));
         }, 180_000);
-        const version = document.documentElement.dataset.appVersion;
-        const url = new URL('assets/receipt-ocr-worker.js?v=' + encodeURIComponent(version), document.baseURI);
-        current.worker = new Worker(url);
-        current.worker.onmessage = event => {
-          if (current.cancelled) return;
-          if (event.data.type === 'partial') {
-            partial = event.data.text;
-            message('正在重讀照片並核對商品明細…');
+        const version = encodeURIComponent(document.documentElement.dataset.appVersion);
+        const start = enhanced => {
+          const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
+          const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
+          const failed = () => {
+            if (current.cancelled) return;
+            if (partial !== undefined) { resolve(partial); return; }
+            if (!enhanced) { reject(Error('辨識未完成')); return; }
+            clearTimeout(engineTimer);
+            current.worker?.terminate();
+            current.worker = null;
+            message('正在使用備用引擎辨識發票…');
+            start(false);
+          };
+          try {
+            const worker = new Worker(url, enhanced ? { type: 'module' } : undefined);
+            current.worker = worker;
+            worker.onmessage = event => {
+              if (current.cancelled || worker !== current.worker) return;
+              clearTimeout(engineTimer);
+              if (event.data.type === 'partial') {
+                partial = event.data.text;
+                message('正在重讀照片並核對商品明細…');
+              }
+              if (event.data.type === 'result') resolve(event.data.text);
+              if (event.data.type === 'error') failed();
+              if (event.data.type === 'progress') message(`正在辨識文字…${Math.round(event.data.progress * 100)}%`);
+            };
+            worker.onerror = () => { if (worker === current.worker) failed(); };
+            if (enhanced) engineTimer = setTimeout(failed, 70_000);
+            worker.postMessage({ image: draft.image, sourcePhoto });
+          } catch {
+            failed();
           }
-          if (event.data.type === 'result') resolve(event.data.text);
-          if (event.data.type === 'error') reject(Error('辨識未完成'));
-          if (event.data.type === 'progress') message(`正在辨識文字…${Math.round(event.data.progress * 100)}%`);
         };
-        current.worker.onerror = () => reject(Error('無法載入辨識引擎'));
-        current.worker.postMessage({ image: draft.image, sourcePhoto });
+        start(!!sourcePhoto);
       });
       if (current.cancelled) return;
       $('receiptRawText').value = text.slice(0, 30_000);
@@ -185,6 +207,7 @@
     } finally {
       current.cancelled = true;
       clearTimeout(timer);
+      clearTimeout(engineTimer);
       if (current.worker) current.worker.terminate();
       if (job === current) { job = null; setBusy(false); }
     }

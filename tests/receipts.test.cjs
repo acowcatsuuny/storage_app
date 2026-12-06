@@ -172,3 +172,30 @@ test('核對後的算式相同時，優先採用沒有行首雜訊的品名', ()
   const noisy = 'hi 珍珠奶茶(冰) 中\n40 x 2 80TX\n小計金額 80';
   assert(core.receiptTextScore(clear) > core.receiptTextScore(noisy));
 });
+
+test('小計前混入短英文字母時仍結束商品區，避免把小計或付款尾段當品項', () => {
+  const footer = 'oH 小計            99\n加 現金 99\n加 5 1\nx hn 782016082000736800';
+  assert.deepEqual(core.parseText(footer), []);
+  assert.deepEqual(core.parseText('交易明細\n家福鮮乳優格 99促T\n' + footer), [
+    { name: '家福鮮乳優格', qty: 1, price: 99, selected: false }
+  ]);
+});
+
+test('以文字框位置重組商品和小計各自的欄位，忽略直排邊飾', () => {
+  const box = (text, x, y, w, h) => ({text, poly: [[x,y],[x+w,y],[x+w,y+h],[x,y+h]]});
+  const text = core.receiptTextFromBoxes([
+    box('99促T', 250, 42, 60, 19), box('家福鮮乳優格', 20, 40, 108, 20),
+    box('交易明細', 40, 8, 130, 30), box('Carrefour', 3, 7, 13, 102),
+    box('99', 252, 65, 20, 16), box('小計', 20, 63, 38, 18),
+    box('99', 251, 84, 20, 18), box('現金', 19, 83, 40, 18)
+  ]);
+  assert.equal(text, '交易明細\n家福鮮乳優格  99促T\n小計  99\n現金  99');
+  assert.deepEqual(core.parseText(text), [
+    {name:'家福鮮乳優格',qty:1,price:99,selected:false}
+  ]);
+});
+
+test('貨號格式只在數量和列印總額都核對時還原誤讀的單價符號', () => {
+  const rows = core.parseText('銷貨明細表\n12345-ABCD 5900\n1Q 590TX\n小計1件 590');
+  assert.deepEqual(rows, [{name:'12345-ABCD',qty:1,price:590,selected:false}]);
+});
