@@ -16,7 +16,7 @@
     const quantityMatch = details.match(/^(?:(\d+|[Il])\s*[x×*]|[x×*]\s*(\d+)\s+)\s*(?=\d|$)/i);
     const taxMark = /\d\s*T$/i.test(details);
     if (!quantityMatch && !(pendingName && /\s+\d+(?:\.\d{1,2})?\s*T$/i.test(details))) return null;
-    let name = pendingName;
+    let name = pendingName.replace(/^\*\s*(?=\p{L})/u, '');
     if (!/[\u3400-\u9fff]/.test(name)) {
       const words = name.match(/[\p{L}\d]+/gu) || [];
       // 避免把切成多個短片段的 OCR 雜訊當作商品名稱。
@@ -26,7 +26,7 @@
     const quantityText = quantityMatch && (quantityMatch[1] || quantityMatch[2]);
     const quantity = Number(quantityText?.replace(/^[Il]$/i, '1')) || '';
     const amounts = quantityMatch && details.slice(quantityMatch[0].length).replace(/\s*T$/i, '')
-      .trim().match(/^(\d+(?:\.\d{1,2})?)(?:\s+(\d+(?:\.\d{1,2})?))?$/);
+      .trim().match(/^\$?\s*(\d+(?:\.\d{1,2})?)(?:(?:\s+\$?\s*|\$\s*)(\d+(?:\.\d{1,2})?))?$/);
     let price = '';
     if (quantity && amounts) {
       const first = Number(amounts[1]);
@@ -178,9 +178,20 @@
       const left = Math.min(...xs), right = Math.max(...xs);
       const top = Math.min(...ys), bottom = Math.max(...ys);
       const height = bottom - top;
+      if (height <= 0 || right <= left) continue;
+      const value = text.trim().normalize('NFKC');
+      const stackedAmounts = height > (right - left) * 1.5 &&
+        /^\d+(?:\.\d{1,2})?(?:\s+\d+(?:\.\d{1,2})?){1,2}$/.test(value);
+      if (stackedAmounts) {
+        const amounts = value.split(/\s+/);
+        const rowHeight = height / amounts.length;
+        amounts.forEach((amount, index) => boxes.push({
+          text: amount, left, right, height: rowHeight, y: top + (index + .5) * rowHeight
+        }));
       // 窄邊上直排的店名和印花不參與橫式商品列。
-      if (height <= 0 || right <= left || (text.length > 2 && height > (right - left) * 1.5)) continue;
-      boxes.push({ text: text.trim(), left, right, height, y: (top + bottom) / 2 });
+      } else if (value.length <= 2 || height <= (right - left) * 1.5) {
+        boxes.push({ text: value, left, right, height, y: (top + bottom) / 2 });
+      }
     }
     boxes.sort((a, b) => a.y - b.y || a.left - b.left);
     const lines = [];
@@ -213,7 +224,7 @@
   function parseText(text) {
     const candidates = [];
     const itemSectionEnd = /^(?:共\s*\d+\s*[項件]\s*小計|合計|總計|小計(?:金額)?|應付金額|總金額|發票金額|TOTAL)\s*[:：]?\s*(?:(?:NT)?\$\s*)?\d+(?:\.\d{1,2})?\s*(?:元)?$/i;
-    const metadata = /^(?:合計|總計|小計|總額|總金額|應付|實付|實收|付台幣|找零|找回|找錢|現金|付款別|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|店名|門市|機號|序號|收據|OP[:：]|隨機碼|買方|賣方|品名|品項|項目|款號|貨號|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
+    const metadata = /^(?:合計|總計|小計|總額|總金額|總數量|應付|實付|實收|付台幣|找零|找回|找錢|現金|付款別|全支付|行動支付|悠遊卡|電子支付|福利卡|信用卡|聯名卡|卡號|卡片末四碼|刷卡|折扣|優惠|統編|統一編號|發票|電子發票|收銀|交易|日期|時間|電話|地址|營業|店號|店名|門市|機號|序號|收據|OP[:：]|隨機碼|買方|賣方|品名|品項|項目|款號|貨號|數量|單價|金額|稅額|稅別|未稅|含稅|免稅|營業稅|載具|(?:金星|商業|尊榮)?會員|共\s*\d|TOTAL|SUBTOTAL|CASH|CHANGE|TAX|VISA|MASTER)/i;
     let lines = receiptLines(text);
     if (invoiceWithoutItems(lines)) return candidates;
     const heading = lines.findIndex(line => detailHeading.test(line));
@@ -297,6 +308,12 @@
     return invoiceWithoutItems(receiptLines(text));
   }
 
+  function receiptBalances(text, rows) {
+    if (!rows.length || rows.some(item => item.qty === '' || item.price === '')) return false;
+    const cents = rows.reduce((sum, item) => sum + Math.round(item.qty * item.price * 100), 0);
+    return cents > 0 && receiptLines(text).some(line => subtotalCents(line) === cents);
+  }
+
   function receiptTextScore(text) {
     const lines = receiptLines(text);
     const rows = parseText(text);
@@ -316,8 +333,7 @@
       strongest = Math.max(strongest, nameScore);
       if (confirmed) verified += 8 + nameScore;
     }
-    const subtotal = rows.reduce((sum, row) => sum + Math.round(Number(row.qty) * Number(row.price) * 100), 0);
-    const balanced = subtotal > 0 && lines.some(line => subtotalCents(line) === subtotal);
+    const balanced = receiptBalances(text, rows);
     return strongest + verified + (balanced ? (verified ? 4 : 8) : 0);
   }
 
@@ -374,7 +390,7 @@
     }
   }
 
-  const api = { parseText, receiptTextFromBoxes, isProofOnly, receiptTextScore, enhanceReceiptPixels, findReceiptRegion, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
+  const api = { parseText, receiptBalances, receiptTextFromBoxes, isProofOnly, receiptTextScore, enhanceReceiptPixels, findReceiptRegion, validateRows, validateReceipts, isReceiptImage, writeStorage, MAX_ROWS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReceiptCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

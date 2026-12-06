@@ -199,3 +199,22 @@ test('貨號格式只在數量和列印總額都核對時還原誤讀的單價�
   const rows = core.parseText('銷貨明細表\n12345-ABCD 5900\n1Q 590TX\n小計1件 590');
   assert.deepEqual(rows, [{name:'12345-ABCD',qty:1,price:590,selected:false}]);
 });
+
+test('拆開被 OCR 合成直排方框的相鄰商品金額', () => {
+  const box = (text, x, y, w, h) => ({text, poly: [[x,y],[x+w,y],[x+w,y+h],[x,y+h]]});
+  const text = core.receiptTextFromBoxes([
+    box('小雞腿', 20, 22, 92, 30), box('77', 260, 20, 24, 25),
+    box('新鮮香菇', 20, 53, 115, 30), box('46 29', 260, 47, 24, 61),
+    box('袋裝紅蘿蔔', 20, 85, 127, 29)
+  ]);
+  assert.deepEqual(core.parseText(text).map(({name,qty,price}) => [name,qty,price]), [
+    ['小雞腿',1,77], ['新鮮香菇',1,46], ['袋裝紅蘿蔔',1,29]
+  ]);
+});
+
+test('貨號後的單價和金額可含分離或相連的貨幣符號，星號標記不寫入品名', () => {
+  const text = '貨號 數量 單價 金額\nABC 脫水器\n12345678 1 X 129 $ 129T\n* XYZ 保鮮盒\n87654321 1X 149$ 149T\n總計 $278';
+  assert.deepEqual(core.parseText(text).map(({name,qty,price}) => [name,qty,price]), [
+    ['ABC 脫水器',1,129], ['XYZ 保鮮盒',1,149]
+  ]);
+});

@@ -9,17 +9,39 @@ async function readReceipt(ocr, image, toTraditional, limit) {
   const items = result.items.map(item => ({ ...item, text: toTraditional(item.text) }));
   const text = ReceiptCore.receiptTextFromBoxes(items);
   const rows = ReceiptCore.parseText(text);
-  const nameConfidence = rows.reduce((sum, { name }) => {
-    const normalized = name.normalize('NFKC');
-    const matching = items.filter(item => item.text.trim().normalize('NFKC').startsWith(normalized));
-    return sum + (matching.length && normalized ? Math.max(...matching.map(item => item.score)) : 0);
-  }, 0);
-  return { text, rows, nameConfidence };
+  const nameScores = rows.map(({ name }) => {
+    const normalized = nameKey(name);
+    const matching = items.filter(item => nameKey(item.text).startsWith(normalized));
+    return matching.length && normalized ? Math.max(...matching.map(item => item.score)) : 0;
+  });
+  const nameConfidence = nameScores.reduce((sum, score) => sum + score, 0);
+  return { text, rows, nameScores, nameConfidence, balanced: ReceiptCore.receiptBalances(text, rows) };
+}
+
+function samePrices(first, second) {
+  return first.rows.length === second.rows.length &&
+    first.rows.every((row, index) => row.qty === second.rows[index].qty && row.price === second.rows[index].price);
+}
+
+function nameKey(name) {
+  return name.normalize('NFKC').replace(/\s+/g, '');
+}
+
+function voteCount(candidate, other) {
+  return candidate.rows.reduce((total, row, index) =>
+    total + Number(nameKey(row.name) === nameKey(other.rows[index].name)), 0);
+}
+
+function stronger(first, second) {
+  if (samePrices(first, second)) return second.nameConfidence > first.nameConfidence ? second : first;
+  if (first.balanced !== second.balanced) return second.balanced ? second : first;
+  return ReceiptCore.receiptTextScore(second.text) > ReceiptCore.receiptTextScore(first.text) ? second : first;
 }
 
 self.onmessage = async ({ data }) => {
   let engine;
   let image;
+  let contrastImage;
   let bitmap;
   try {
     const coreURL = new URL('receipt-core.js', self.location.href);
@@ -37,7 +59,7 @@ self.onmessage = async ({ data }) => {
     });
     const cv = openCV instanceof Promise ? await openCV : openCV;
     bitmap = await createImageBitmap(data.sourcePhoto);
-    const scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height), Math.sqrt(8_000_000 / (bitmap.width * bitmap.height)));
+    const scale = Math.min(1, 4096 / Math.max(bitmap.width, bitmap.height), Math.sqrt(12_500_000 / (bitmap.width * bitmap.height)));
     const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d', { willReadFrequently: true });
     context.fillStyle = '#fff';
@@ -56,10 +78,24 @@ self.onmessage = async ({ data }) => {
     if (!proofOnly) {
       try {
         const second = await readReceipt(engine, image, toTraditional, 1920);
-        const sameAmounts = first.rows.length === second.rows.length &&
-          first.rows.every((row, i) => row.qty === second.rows[i].qty && row.price === second.rows[i].price);
-        if (sameAmounts ? second.nameConfidence > first.nameConfidence
-          : ReceiptCore.receiptTextScore(second.text) > ReceiptCore.receiptTextScore(first.text)) best = second;
+        best = stronger(first, second);
+        const tiedNumbers = first.rows.length > 0 && samePrices(first, second);
+        const uncertainName = tiedNumbers && first.rows.some((row, index) =>
+          nameKey(row.name) !== nameKey(second.rows[index].name) &&
+          Math.min(first.nameScores[index], second.nameScores[index]) < .95);
+        if (uncertainName || !best.balanced) {
+          const contrasted = new OffscreenCanvas(canvas.width, canvas.height);
+          const filter = contrasted.getContext('2d', { willReadFrequently: true });
+          filter.filter = 'grayscale(1) contrast(1.35)';
+          filter.drawImage(canvas, 0, 0);
+          contrastImage = cv.matFromImageData(filter.getImageData(0, 0, canvas.width, canvas.height));
+          const third = await readReceipt(engine, contrastImage, toTraditional, 1800);
+          if (tiedNumbers && samePrices(first, third)) {
+            const firstVotes = voteCount(first, third);
+            const secondVotes = voteCount(second, third);
+            if (firstVotes !== secondVotes) best = firstVotes > secondVotes ? first : second;
+          } else if (!best.balanced) best = stronger(best, third);
+        }
       } catch {
         // 以已完成的辨識結果繼續。
       }
@@ -70,6 +106,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ type: 'error' });
   } finally {
     bitmap?.close();
+    contrastImage?.delete();
     image?.delete();
     await engine?.dispose?.();
   }
