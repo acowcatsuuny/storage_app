@@ -21,6 +21,9 @@
     unavailable: '由瀏覽器載入，無法確認快取', failed: '模型載入失敗', ended: '未完成檢查或取得'
   };
   let modelStatus = null;
+  let modelDownload = null;
+  let modelDownloadNotice = '';
+  const modelDownloadTimeout = 180_000;
   let lastResult = null;
   let interruptedOCR = false;
   const draftKey = 'daily_pantry_receipt_draft_v1';
@@ -131,14 +134,14 @@
 
   function showModelStatus() {
     const element = $('receiptModelStatus');
-    element.hidden = !isIPhone || $('receiptEngine').value !== 'paddle';
+    element.hidden = $('receiptEngine').value !== 'paddle';
     element.textContent = modelStatus
       ? Object.entries(modelLabels).map(([key, label]) => {
         const { state, fetched } = modelStatus[key];
         const retryNote = state === 'hit' && fetched ? '（本次辨識曾嘗試取得模型）' : '';
         return label + modelStatusLabels[state] + retryNote + '。';
-      }).join('')
-      : '開始辨識後會顯示模型的快取狀態。';
+      }).join('') + modelDownloadNotice
+      : '可先下載模型。開始辨識後會顯示模型的快取狀態。';
   }
 
   function finishModelStatus() {
@@ -149,12 +152,81 @@
     showModelStatus();
   }
 
+  function resetModelStatus(retry = false) {
+    if (!retry) {
+      modelStatus = { det: { fetched: false }, rec: { fetched: false } };
+      modelDownloadNotice = '';
+    }
+    for (const model of Object.values(modelStatus)) model.state = 'checking';
+    showModelStatus();
+  }
+
+  function handleModelStatus({ model, status }) {
+    if (!modelStatus || !Object.hasOwn(modelStatus, model) || !Object.hasOwn(modelStatusLabels, status)) return;
+    modelStatus[model].state = status;
+    if (status === 'fetching') modelStatus[model].fetched = true;
+    showModelStatus();
+  }
+
+  function updateEngineControls() {
+    const button = $('receiptDownloadModels');
+    button.hidden = $('receiptEngine').value !== 'paddle';
+    button.disabled = busy && !modelDownload;
+    button.textContent = modelDownload ? '取消下載模型' : '先下載 PaddleOCR 模型';
+    $('receiptEngine').disabled = busy || !!modelDownload;
+    $('recognizeReceipt').disabled = busy || !!modelDownload || !draft || !$('receiptCropTools').hidden;
+  }
+
+  function downloadModels() {
+    if (modelDownload) {
+      modelDownload.finish('已取消下載，可再次下載。');
+      return;
+    }
+    if (busy || $('receiptEngine').value !== 'paddle') return;
+    resetModelStatus();
+    let worker;
+    let timer;
+    const finish = notice => {
+      if (modelDownload !== current) return;
+      clearTimeout(timer);
+      worker?.terminate();
+      modelDownload = null;
+      modelDownloadNotice = notice;
+      finishModelStatus();
+      updateEngineControls();
+    };
+    const current = { finish };
+    modelDownload = current;
+    updateEngineControls();
+    const failed = '模型下載未完成，可重新下載。';
+    try {
+      const version = encodeURIComponent(document.documentElement.dataset.appVersion);
+      const url = new URL(`assets/receipt-paddle-worker.mjs?v=${version}`, document.baseURI);
+      worker = new Worker(url, { type: 'module' });
+      worker.onmessage = ({ data }) => {
+        if (modelDownload !== current) return;
+        if (data.type === 'model-status') handleModelStatus(data);
+        if (data.type === 'error') finish(failed);
+        if (data.type === 'models-ready') {
+          const cached = Object.values(modelStatus).every(({ state }) => state === 'hit' || state === 'saved');
+          finish(cached ? '兩個模型已就緒，可開始辨識。' : '無法確認兩個模型都已留在快取，可再次下載或開始辨識。');
+        }
+      };
+      worker.onerror = () => finish(failed);
+      timer = setTimeout(() => finish('模型下載逾時，可重新下載。'), modelDownloadTimeout);
+      worker.postMessage({ preloadOnly: true, modelSize: isIPhone ? 'tiny' : 'small' });
+    } catch {
+      finish(failed);
+    }
+  }
+
   function setEngine() {
     const native = $('receiptEngine').value === 'live-text';
     $('receiptLiveTextHelp').hidden = !native;
     $('recognizeReceipt').textContent = native ? '使用 iPhone 原況文字' : '開始辨識／重新辨識';
     if (!native) clearNativePreview();
     showModelStatus();
+    updateEngineControls();
   }
 
   function clearNativePreview() {
@@ -183,7 +255,7 @@
     $('receiptCropTools').hidden = !editing;
     $('receiptCropSurface').classList.toggle('is-selecting', editing);
     $('receiptEditCrop').hidden = editing;
-    $('recognizeReceipt').disabled = busy || !draft || editing;
+    updateEngineControls();
     if (!editing) cropDrag = null;
   }
 
@@ -234,10 +306,9 @@
     $('receiptTextStage').disabled = value;
     $('receiptCropTools').disabled = value;
     $('receiptEditCrop').disabled = value;
-    $('receiptEngine').disabled = value;
     $('receiptFile').disabled = value || !!draft;
     $('receiptTakePhoto').disabled = value || !!draft;
-    $('recognizeReceipt').disabled = value || !draft || !$('receiptCropTools').hidden;
+    updateEngineControls();
     $('discardReceipt').disabled = !draft && !value;
     $('discardReceipt').textContent = value ? (draft ? '停止辨識' : '停止讀取照片') : '放棄這次匯入';
     $('receiptImport').disabled = value || !draft || stage !== 'classify';
@@ -538,7 +609,7 @@
   }
 
   async function recognize() {
-    if (!draft || busy || !$('receiptCropTools').hidden) return;
+    if (!draft || busy || modelDownload || !$('receiptCropTools').hidden) return;
     const selectedEngine = $('receiptEngine').value;
     const native = selectedEngine === 'live-text';
     const lightPaddle = isIPhone && selectedEngine === 'paddle';
@@ -571,15 +642,11 @@
         timer = setTimeout(() => {
           if (partial !== undefined) resolve(partial);
           else reject(Error(timeout));
-        }, 110_000);
+        }, selectedEngine === 'paddle' ? modelDownloadTimeout + 110_000 : 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
         const start = (engine, retry = false) => {
-          if (engine === 'tiny') {
-            if (!retry) modelStatus = { det: { fetched: false }, rec: { fetched: false } };
-            for (const model of Object.values(modelStatus)) model.state = 'checking';
-            showModelStatus();
-          }
           const enhanced = engine !== 'tesseract';
+          if (enhanced) resetModelStatus(retry);
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
           const failed = reason => {
@@ -594,7 +661,7 @@
               start('tiny', true);
               return;
             }
-            if (engine === 'tiny') finishModelStatus();
+            finishModelStatus();
             message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
             start('tesseract');
           };
@@ -608,12 +675,11 @@
             current.worker = worker;
             worker.onmessage = event => {
               if (current.cancelled || worker !== current.worker) return;
-              const { type, text, progress, model, status } = event.data;
-              if (type === 'model-status' && engine === 'tiny' &&
-                  Object.hasOwn(modelStatus, model) && Object.hasOwn(modelStatusLabels, status)) {
-                modelStatus[model].state = status;
-                if (status === 'fetching') modelStatus[model].fetched = true;
-                showModelStatus();
+              const { type, text, progress } = event.data;
+              if (type === 'model-status' && enhanced) handleModelStatus(event.data);
+              if (type === 'models-ready' && enhanced) {
+                message('模型已載入，正在初始化辨識引擎…');
+                waitForWorker(engine === 'tiny' ? 25_000 : 45_000);
               }
               if (type === 'partial') {
                 partial = { text, engine };
@@ -636,7 +702,7 @@
               }
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
-            waitForWorker({ small: 45_000, tiny: 25_000, tesseract: 30_000 }[engine]);
+            waitForWorker(enhanced ? modelDownloadTimeout : 30_000);
             worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
               ...(enhanced ? { modelSize: engine } : {}) });
           } catch {
@@ -669,7 +735,7 @@
       clearTimeout(engineTimer);
       if (current.worker) current.worker.terminate();
       if (job === current) {
-        if (lightPaddle) finishModelStatus();
+        if (selectedEngine === 'paddle') finishModelStatus();
         job = null;
         checkpoint();
         setBusy(false);
@@ -707,8 +773,11 @@
     job = null;
     draft = null;
     sourcePhoto = null;
-    modelStatus = null;
-    showModelStatus();
+    if (!modelDownload) {
+      modelStatus = null;
+      modelDownloadNotice = '';
+      showModelStatus();
+    }
     interruptedOCR = false;
     checkpoint();
     updateCrop(null);
@@ -768,6 +837,7 @@
 
   function init(callbacks) {
     app = callbacks;
+    $('receiptDownloadModels').addEventListener('click', downloadModels);
     $('receiptFile').addEventListener('change', chooseFile);
     $('receiptCamera').addEventListener('change', chooseFile);
     $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());

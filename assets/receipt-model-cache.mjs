@@ -1,7 +1,7 @@
 const cacheKey = 'daily-pantry-paddle-models-v1';
 const modelBase = 'https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/';
 
-export async function receiptModelURL(name, cacheStorage = globalThis.caches, fetchModel = globalThis.fetch, report = () => {}) {
+export async function prepareReceiptModel(name, cacheStorage = globalThis.caches, fetchModel = globalThis.fetch, report = () => {}) {
   const url = new URL(name + '_onnx_infer.tar', modelBase).href;
   let cache;
   let response;
@@ -13,14 +13,13 @@ export async function receiptModelURL(name, cacheStorage = globalThis.caches, fe
   }
   if (!cache) {
     report('unavailable');
-    return url;
+    return { url };
   }
 
   try {
     if (response?.ok) {
-      const objectURL = URL.createObjectURL(await response.blob());
       report('hit');
-      return objectURL;
+      return { url, response };
     }
 
     report('fetching');
@@ -32,11 +31,15 @@ export async function receiptModelURL(name, cacheStorage = globalThis.caches, fe
     } catch {
       state = 'uncached';
     }
-    const objectURL = URL.createObjectURL(await response.blob());
     report(state);
-    return objectURL;
+    return { url, response };
   } catch (error) {
     report('failed');
     throw error;
   }
+}
+
+export async function receiptModelURL(name, cacheStorage, fetchModel, report) {
+  const { url, response } = await prepareReceiptModel(name, cacheStorage, fetchModel, report);
+  return response ? URL.createObjectURL(await response.blob()) : url;
 }

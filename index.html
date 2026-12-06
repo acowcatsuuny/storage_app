@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.23.9">
+<html lang="zh-Hant" data-app-version="v1.24.0">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -59,6 +59,16 @@
 <section class="screen" id="receiptScreen">
   <div class="section-heading"><h2>發票匯入</h2><button class="action line" type="button" data-view="inventory">返回庫存</button></div>
   <p class="tiny">照片在此裝置處理。首次使用辨識模組時需連網下載所需檔案。</p>
+  <div class="field" id="receiptEngineField">
+    <label for="receiptEngine">辨識模組</label>
+    <select id="receiptEngine">
+      <option value="tesseract">Tesseract.js（預設）</option>
+      <option value="paddle" id="receiptPaddleOption">PaddleOCR</option>
+      <option value="live-text" id="receiptLiveTextOption">iPhone 原況文字</option>
+    </select>
+    <p class="tiny" id="receiptModelStatus" role="status" aria-atomic="true" hidden></p>
+    <button id="receiptDownloadModels" type="button" class="action line btn-wide" hidden>先下載 PaddleOCR 模型</button>
+  </div>
   <div class="field"><label for="receiptFile">選擇發票照片或截圖</label><input id="receiptFile" type="file" accept="image/*"></div>
   <button id="receiptTakePhoto" class="action line btn-wide" type="button">拍攝發票</button>
   <input id="receiptCamera" type="file" accept="image/*" capture="environment" hidden>
@@ -87,15 +97,6 @@
         <button id="receiptCropDone" class="action solid" type="button">完成選區</button>
       </div>
     </fieldset>
-    <div class="field" id="receiptEngineField">
-      <label for="receiptEngine">辨識模組</label>
-      <select id="receiptEngine">
-        <option value="tesseract">Tesseract.js（預設）</option>
-        <option value="paddle" id="receiptPaddleOption">PaddleOCR</option>
-        <option value="live-text" id="receiptLiveTextOption">iPhone 原況文字</option>
-      </select>
-    </div>
-    <p class="tiny" id="receiptModelStatus" role="status" aria-atomic="true" hidden></p>
     <button id="recognizeReceipt" type="button" class="action solid btn-wide">開始辨識／重新辨識</button>
     <fieldset id="receiptTextStage" class="receipt-stage">
       <legend>辨識結果</legend>

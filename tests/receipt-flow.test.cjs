@@ -306,7 +306,7 @@ test('停止辨識會保留照片以便重試或手動輸入', async () => {
 test('主要引擎停在載入時切換備用；備用也卡住時保留照片並恢復操作', async () => {
   const { w, $, dom, choose } = setup();
   const time = w.setTimeout.bind(w);
-  w.setTimeout = (fn, delay, ...args) => time(fn, [45_000, 30_000].includes(delay) ? 2 : delay, ...args);
+  w.setTimeout = (fn, delay, ...args) => time(fn, [180_000, 30_000].includes(delay) ? 2 : delay, ...args);
   const created = [];
   $('receiptEngine').value = 'paddle';
   w.Worker = class {
@@ -779,4 +779,75 @@ test('模型載入回報新取得及已命中快取，無法寫入時不宣稱�
   writable = false;
   await model();
   assert.deepEqual(statuses, ['fetching', 'saved', 'hit', 'fetching', 'uncached']);
+});
+
+test('選圖前可單獨下載輕量 PaddleOCR，完成後顯示已快取', async t => {
+  const { w, $, dom } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  let worker;
+  w.Worker = class {
+    constructor() { worker = this; }
+    postMessage(data) { this.data = data; }
+    terminate() { this.terminated = true; }
+  };
+  $('receiptEngine').value = 'paddle';
+  $('receiptEngine').dispatchEvent(new w.Event('change'));
+  assert.equal($('receiptEngineField').closest('#receiptReview'), null);
+  const button = $('receiptDownloadModels');
+  assert.equal(button.hidden, false);
+  button.click();
+  assert.equal(worker.data.preloadOnly, true);
+  assert.equal(worker.data.modelSize, 'tiny');
+  assert.equal($('receiptEngine').disabled, true);
+  worker.onmessage({data: {type: 'model-status', model: 'det', status: 'saved'}});
+  worker.onmessage({data: {type: 'model-status', model: 'rec', status: 'hit'}});
+  worker.onmessage({data: {type: 'models-ready'}});
+  assert.match($('receiptModelStatus').textContent, /兩個模型已就緒/);
+  assert.equal(worker.terminated, true);
+  assert.equal($('receiptEngine').disabled, false);
+});
+
+test('慢速模型下載不會觸發輕量辨識原本的 25 秒逾時', async t => {
+  const { w, $, dom, choose } = setup({ userAgent: 'Mozilla/5.0 (iPhone)' });
+  t.after(() => dom.window.close());
+  const original = w.setTimeout.bind(w);
+  w.setTimeout = (fn, delay, ...args) => original(fn, delay === 25_000 ? 1 : delay, ...args);
+  const workers = [];
+  w.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage() { this.onmessage({data: {type: 'model-status', model: 'det', status: 'fetching'}}); }
+    terminate() { this.terminated = true; }
+  };
+  await choose();
+  $('receiptEngine').value = 'paddle';
+  $('recognizeReceipt').click();
+  await flush();
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].terminated, undefined);
+  workers[0].onmessage({data: {type: 'models-ready'}});
+  await flush();
+  assert.equal(workers[0].terminated, true);
+});
+
+test('可取消模型下載並重試，上一個 Worker 的遲到結果不會影響新下載', t => {
+  const { w, $, dom } = setup();
+  t.after(() => dom.window.close());
+  const workers = [];
+  w.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage() {}
+    terminate() { this.terminated = true; }
+  };
+  $('receiptEngine').value = 'paddle';
+  $('receiptEngine').dispatchEvent(new w.Event('change'));
+  const button = $('receiptDownloadModels');
+  button.click();
+  button.click();
+  assert.equal(workers[0].terminated, true);
+  assert.match($('receiptModelStatus').textContent, /已取消下載/);
+  button.click();
+  workers[0].onmessage({data: {type: 'models-ready'}});
+  assert.equal(workers[1].terminated, undefined);
+  assert.equal(button.textContent, '取消下載模型');
+  button.click();
 });

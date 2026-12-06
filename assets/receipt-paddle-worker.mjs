@@ -54,21 +54,27 @@ self.onmessage = async ({ data }) => {
     coreURL.search = new URL(self.location.href).search;
     const cacheURL = new URL('receipt-model-cache.mjs', coreURL.href);
     cacheURL.search = coreURL.search;
-    const [{ PaddleOCR }, { default: openCV }, { Converter }, { receiptModelURL }] = await Promise.all([
+    const { prepareReceiptModel, receiptModelURL } = await import(cacheURL.href);
+    const loadModel = (suffix, load) => load(model + '_' + suffix, undefined, undefined, status => {
+      self.postMessage({ type: 'model-status', model: suffix, status });
+    });
+    if (data.preloadOnly) {
+      const results = await Promise.allSettled(['det', 'rec'].map(suffix => loadModel(suffix, prepareReceiptModel)));
+      self.postMessage({ type: results.every(result => result.status === 'fulfilled') ? 'models-ready' : 'error' });
+      return;
+    }
+    const [detector, recognizer] = await Promise.all(['det', 'rec'].map(async suffix => {
+      const url = await loadModel(suffix, receiptModelURL);
+      if (url.startsWith('blob:')) modelURLs.push(url);
+      return { url };
+    }));
+    self.postMessage({ type: 'models-ready' });
+    const [{ PaddleOCR }, { default: openCV }, { Converter }] = await Promise.all([
       import(cdn + '@paddleocr/paddleocr-js@0.4.2/+esm'),
       import(cdn + '@techstark/opencv-js@4.10.0-release.1/+esm'),
       import(cdn + 'opencc-js@1.0.5/dist/esm/cn2t.js'),
-      import(cacheURL.href),
       import(coreURL.href)
     ]);
-    const asset = async suffix => {
-      const url = await receiptModelURL(model + '_' + suffix, undefined, undefined, status => {
-        if (lightweight) self.postMessage({ type: 'model-status', model: suffix, status });
-      });
-      if (url.startsWith('blob:')) modelURLs.push(url);
-      return { url };
-    };
-    const [detector, recognizer] = await Promise.all([asset('det'), asset('rec')]);
     engine = await PaddleOCR.create({
       textDetectionModelName: model + '_det',
       textDetectionModelAsset: detector,
