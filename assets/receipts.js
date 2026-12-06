@@ -13,7 +13,7 @@
   let cropDrag = null;
   let nativePreviewURL = '';
   const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
-  const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', backup: 'Tesseract 備用引擎' };
+  const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', tesseract: 'Tesseract.js' };
   let lastResult = null;
   let interruptedOCR = false;
   const draftKey = 'daily_pantry_receipt_draft_v1';
@@ -55,13 +55,16 @@
     interruptedOCR = saved.interrupted === true;
     $('receiptPreview').src = draft.image;
     $('receiptReview').classList.remove('hidden');
-    if (isIPhone && saved.engine === 'paddle') $('receiptEngine').value = 'paddle';
+    if (Array.from($('receiptEngine').options).some(option => option.value === saved.engine)) {
+      $('receiptEngine').value = saved.engine;
+    }
     setEngine();
     updateCrop(saved.crop || null);
     const text = typeof saved.text === 'string' ? saved.text.slice(0, 30_000) : '';
     $('receiptRawText').value = text;
-    if (text && Object.hasOwn(engineNames, saved.result)) {
-      showResultSource({ engine: saved.result, text, needsReview: needsOCRReview(text, ReceiptCore.parseText(text)) });
+    const resultEngine = saved.result === 'backup' ? 'tesseract' : saved.result;
+    if (text && Object.hasOwn(engineNames, resultEngine)) {
+      showResultSource({ engine: resultEngine, text, needsReview: needsOCRReview(text, ReceiptCore.parseText(text)) });
     }
     message(interruptedOCR
       ? '上次辨識中斷。已恢復照片和已有文字，可重新辨識或繼續編輯。'
@@ -426,7 +429,8 @@
 
   async function recognize() {
     if (!draft || busy || !$('receiptCropTools').hidden) return;
-    const native = $('receiptEngine').value === 'live-text';
+    const selectedEngine = $('receiptEngine').value;
+    const native = selectedEngine === 'live-text';
     const current = { cancelled: false, worker: null, cancel: null, finishEarly: null };
     job = current;
     setBusy(true);
@@ -459,7 +463,7 @@
         }, 110_000);
         const version = encodeURIComponent(document.documentElement.dataset.appVersion);
         const start = engine => {
-          const enhanced = engine !== 'backup';
+          const enhanced = engine !== 'tesseract';
           const script = enhanced ? 'receipt-paddle-worker.mjs' : 'receipt-ocr-worker.js';
           const url = new URL(`assets/${script}?v=${version}`, document.baseURI);
           const failed = reason => {
@@ -473,8 +477,8 @@
               message('PaddleOCR 尚未完成，正在載入輕量模式…');
               start('tiny');
             } else {
-              message('PaddleOCR 尚未完成，正在使用 Tesseract 備用引擎…');
-              start('backup');
+              message('PaddleOCR 尚未完成，正在使用 Tesseract.js 辨識…');
+              start('tesseract');
             }
           };
           const waitForWorker = ms => {
@@ -504,19 +508,19 @@
               if (type === 'result') resolve({ text, engine });
               if (type === 'error') failed(workerError);
               if (type === 'progress' && partial === undefined) {
-                message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `備用引擎正在辨識…${Math.round(progress * 100)}%`);
+                message(enhanced ? `${engineNames[engine]} 正在辨識發票文字…` : `Tesseract.js 正在辨識…${Math.round(progress * 100)}%`);
                 waitForWorker(35_000);
               }
             };
             worker.onerror = () => { if (worker === current.worker) failed(workerError); };
-            waitForWorker({ small: 45_000, tiny: 25_000, backup: 30_000 }[engine]);
+            waitForWorker({ small: 45_000, tiny: 25_000, tesseract: 30_000 }[engine]);
             worker.postMessage({ image: crop ? photo : draft.image, sourcePhoto: enhanced ? photo : null,
               ...(enhanced ? { modelSize: engine, compactPhoto: isIPhone } : {}) });
           } catch {
             failed(workerError);
           }
         };
-        start(isIPhone && interruptedOCR ? 'tiny' : 'small');
+        start(selectedEngine === 'paddle' ? (isIPhone && interruptedOCR ? 'tiny' : 'small') : 'tesseract');
       });
       if (current.cancelled) return;
       interruptedOCR = false;
@@ -636,8 +640,8 @@
     $('receiptFile').addEventListener('change', chooseFile);
     $('receiptCamera').addEventListener('change', chooseFile);
     $('receiptTakePhoto').addEventListener('click', () => $('receiptCamera').click());
-    $('receiptEngineField').hidden = !isIPhone;
-    $('receiptEngine').value = isIPhone ? 'live-text' : 'paddle';
+    if (!isIPhone) $('receiptLiveTextOption').remove();
+    $('receiptEngine').value = 'tesseract';
     $('receiptEngine').addEventListener('change', () => { setEngine(); checkpoint(); });
     $('receiptRawText').addEventListener('change', () => checkpoint());
     setEngine();

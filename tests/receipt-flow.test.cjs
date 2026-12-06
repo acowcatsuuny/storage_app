@@ -234,6 +234,7 @@ test('發票照片使用解碼後的點陣圖縮放，並在準備完成後釋�
 test('主要 OCR 引擎失敗時切換備用 Worker，保留草稿且可正常查看明細', async () => {
   const { w, $, dom, read, stored } = setup();
   const created = [];
+  $('receiptEngine').value = 'paddle';
   w.Worker = class {
     constructor(url, options) {
       this.script = url.pathname;
@@ -307,6 +308,7 @@ test('主要引擎停在載入時切換備用；備用也卡住時保留照片�
   const time = w.setTimeout.bind(w);
   w.setTimeout = (fn, delay, ...args) => time(fn, [45_000, 30_000].includes(delay) ? 2 : delay, ...args);
   const created = [];
+  $('receiptEngine').value = 'paddle';
   w.Worker = class {
     constructor(url) { this.script = url.pathname; created.push(this); }
     postMessage(data) { this.sourcePhoto = data.sourcePhoto; }
@@ -389,10 +391,10 @@ test('辨識文字先集中校對，再整理品項並開啟分類', async () =>
   dom.window.close();
 });
 
-test('iPhone 預設原況文字，貼入結果後可整理，也可選擇 PaddleOCR', async () => {
+test('iPhone 可選原況文字，貼入結果後可整理', async () => {
   const { $, dom, choose, workers } = setup({userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'});
   await choose();
-  assert.equal($('receiptEngine').value, 'live-text');
+  $('receiptEngine').value = 'live-text';
   assert.equal($('receiptEngineField').hidden, false);
   $('recognizeReceipt').click();
   await flush();
@@ -429,7 +431,8 @@ test('相機照片先選辨識區，Worker 收到裁切影像並保留整張附�
   $('recognizeReceipt').click();
   await flush();
   assert.deepEqual(cropCall, [100,0,300,600,0,0,300,600]);
-  assert.equal(sent.sourcePhoto, cropBlob);
+  assert.equal(sent.image, cropBlob);
+  assert.equal(sent.sourcePhoto, null);
   assert.equal($('receiptPreview').getAttribute('src'), image);
   $('receiptSaveAttachment').click();
   assert.equal(JSON.parse(w.localStorage.getItem('daily_pantry_receipts_v1'))[0].image, image);
@@ -476,6 +479,7 @@ test('4800 萬畫素照片可先縮小供辨識，附件仍可儲存', async t =
   t.after(() => dom.window.close());
   w.createImageBitmap = async () => ({ width: 8064, height: 6048, close() {} });
   const scaled = new w.Blob(['reduced image'], { type: 'image/jpeg' });
+  $('receiptEngine').value = 'paddle';
   let encodedSize, sourcePhoto;
   w.HTMLCanvasElement.prototype.toBlob = function (callback) {
     encodedSize = this.width * this.height;
@@ -523,6 +527,7 @@ test('iPhone 主 PaddleOCR 失敗後先用輕量引擎並標示實際來源', as
 test('備用引擎的可疑中文品名先要求校對，人工修正後可整理', async t => {
   const { w, $, dom, choose } = setup();
   t.after(() => dom.window.close());
+  $('receiptEngine').value = 'paddle';
   w.Worker = class {
     constructor(url,options){this.main=options?.type==='module';}
     postMessage() {
@@ -534,7 +539,7 @@ test('備用引擎的可疑中文品名先要求校對，人工修正後可整�
   await choose();
   $('recognizeReceipt').click();
   await flush();
-  assert.match($('receiptResultSource').textContent, /備用引擎/);
+  assert.match($('receiptResultSource').textContent, /Tesseract\.js/);
   $('receiptParseText').click();
   assert.match($('modalTitle').textContent, /先核對/);
   assert.equal($('receiptRows').children.length,0);
@@ -579,4 +584,31 @@ test('辨識途中重載會恢復發票和部分文字，iPhone 重試優先使�
   assert.equal(second.stored().length, 1);
   second.$('discardReceipt').click();
   assert.equal(second.w.sessionStorage.length, 0);
+});
+
+test('桌面與 iPhone 預設啟動 Tesseract.js，並可改用 PaddleOCR', async t => {
+  for (const userAgent of [undefined, 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)']) {
+    const { w, $, dom, choose } = setup({ userAgent });
+    t.after(() => dom.window.close());
+    const scripts = [];
+    w.Worker = class {
+      constructor(url) { scripts.push(url.pathname.split('/').at(-1)); }
+      postMessage() { this.onmessage({ data: { type: 'result', text: '蘋果 30' } }); }
+      terminate() {}
+    };
+    await choose();
+    assert.equal($('receiptEngineField').hidden, false);
+    assert.equal($('receiptEngine').value, 'tesseract');
+    assert.equal(Boolean($('receiptLiveTextOption')), Boolean(userAgent));
+    $('recognizeReceipt').click();
+    await flush();
+    assert.deepEqual(scripts, ['receipt-ocr-worker.js']);
+    assert.match($('receiptResultSource').textContent, /Tesseract\.js/);
+    $('receiptEngine').value = 'paddle';
+    $('receiptEngine').dispatchEvent(new w.Event('change'));
+    $('recognizeReceipt').click();
+    await flush();
+    assert.deepEqual(scripts, ['receipt-ocr-worker.js', 'receipt-paddle-worker.mjs']);
+    assert.match($('receiptResultSource').textContent, /PaddleOCR/);
+  }
 });
