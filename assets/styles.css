@@ -100,7 +100,16 @@
 .receipt-step-actions .action { white-space: normal; }
 .receipt-crop-surface { position: relative; width: fit-content; max-width: 100%; margin: 12px auto; overflow: hidden; border-radius: 12px; }
 .receipt-crop-surface .receipt-preview { margin: 0; }
+.receipt-crop-viewport.is-editing { max-height: min(58dvh, 480px); overflow: auto; border-radius: 12px; }
+.receipt-crop-viewport.is-editing .receipt-crop-surface { width: var(--receipt-crop-zoom, 100%); max-width: none; margin: 0; border-radius: 0; }
+.receipt-crop-viewport.is-editing .receipt-preview { width: 100%; max-height: none; border-radius: 0; }
 .receipt-crop-surface.is-selecting { touch-action: none; cursor: crosshair; }
+.receipt-crop-surface.is-panning { touch-action: none; cursor: grab; }
+.receipt-crop-surface.is-panning:active { cursor: grabbing; }
+.receipt-crop-view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.receipt-crop-view-tools label { flex: 1 1 140px; font-size: 13px; font-weight: 750; }
+.receipt-crop-view-tools input { display: block; width: 100%; margin: 6px 0 0; }
+.receipt-crop-view-tools output { font-variant-numeric: tabular-nums; }
 .receipt-crop-box { position: absolute; border: 2px solid white; box-shadow: 0 0 0 1000px #17251b88; pointer-events: none; }
 .receipt-crop-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .receipt-crop-sliders input { display: block; width: 100%; }

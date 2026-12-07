@@ -924,3 +924,45 @@ test('iPhone 將目前選區的像素傳給輕量 PaddleOCR，Worker 不必解�
   assert.equal(workerRequest.pixels.height, 1000);
   assert.equal(transfers[0], workerRequest.pixels.data.buffer);
 });
+
+test('放大後可移動照片再框選，辨識範圍仍以原圖比例計算', async t => {
+  const { w, $, dom, choose } = setup();
+  t.after(() => dom.window.close());
+  await choose();
+  $('receiptEditCrop').click();
+  const viewport = $('receiptCropViewport');
+  const surface = $('receiptCropSurface');
+  const zoom = $('receiptCropZoom');
+  const mode = $('receiptCropMode');
+  const box = $('receiptCropBox');
+  const left = $('receiptCropTools').querySelector('[data-crop-edge="left"]');
+  left.value = 20;
+  left.dispatchEvent(new w.Event('input', { bubbles: true }));
+  zoom.value = 200;
+  zoom.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal($('receiptCropZoomValue').textContent, '200%');
+  assert.equal(box.style.left, '20%');
+  assert.equal(mode.textContent, '開始框選');
+  surface.getBoundingClientRect = () => ({ left: -100, top: -100, width: 600, height: 1000 });
+  const pointer = (type, x, y) => {
+    const event = new w.MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    surface.dispatchEvent(event);
+  };
+  const originalScroll = viewport.scrollLeft;
+  pointer('pointerdown', 100, 100);
+  pointer('pointerup', 40, 70);
+  assert.equal(viewport.scrollLeft, originalScroll + 60);
+  assert.equal(box.style.left, '20%');
+  mode.click();
+  pointer('pointerdown', 50, 100);
+  pointer('pointerup', 200, 300);
+  assert.equal(box.style.left, '25%');
+  assert.equal(box.style.top, '20%');
+  assert.equal(box.style.width, '25%');
+  assert.equal(box.style.height, '20%');
+  $('receiptCropDone').click();
+  assert.equal(zoom.value, '100');
+  assert.equal(box.style.left, '25%');
+  assert.equal($('recognizeReceipt').disabled, false);
+});

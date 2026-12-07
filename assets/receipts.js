@@ -11,6 +11,7 @@
   let stage = 'text';
   let crop = null;
   let cropDrag = null;
+  let cropPanning = false;
   let nativePreviewURL = '';
   const isIPhone = /iPhone|iPod/i.test(navigator.userAgent);
   const engineNames = { small: 'PaddleOCR', tiny: 'PaddleOCR 輕量模式', tesseract: 'Tesseract.js' };
@@ -261,12 +262,48 @@
     });
   }
 
+  function setCropMode(panning) {
+    cropPanning = panning;
+    cropDrag = null;
+    const editing = !$('receiptCropTools').hidden;
+    const surface = $('receiptCropSurface');
+    surface.classList.toggle('is-selecting', editing && !panning);
+    surface.classList.toggle('is-panning', editing && panning);
+    $('receiptCropMode').textContent = panning ? '開始框選' : '移動照片';
+    $('receiptCropHint').textContent = panning
+      ? '拖曳照片找到明細，再點「開始框選」。'
+      : '在照片上從一角拖曳到另一角，框住所需明細。';
+  }
+
   function editCrop(editing) {
     $('receiptCropTools').hidden = !editing;
-    $('receiptCropSurface').classList.toggle('is-selecting', editing);
+    $('receiptCropViewTools').hidden = !editing;
+    const viewport = $('receiptCropViewport');
+    viewport.classList.toggle('is-editing', editing);
+    viewport.tabIndex = editing ? 0 : -1;
+    viewport.scrollLeft = viewport.scrollTop = 0;
+    $('receiptCropZoom').value = 100;
+    $('receiptCropZoomValue').textContent = '100%';
+    $('receiptCropSurface').style.removeProperty('--receipt-crop-zoom');
     $('receiptEditCrop').hidden = editing;
+    setCropMode(false);
     updateEngineControls();
-    if (!editing) cropDrag = null;
+  }
+
+  function zoomCrop() {
+    const viewport = $('receiptCropViewport');
+    const surface = $('receiptCropSurface');
+    const value = Number($('receiptCropZoom').value);
+    const wasFit = !surface.style.getPropertyValue('--receipt-crop-zoom');
+    const x = (viewport.scrollLeft + viewport.clientWidth / 2) / Math.max(1, viewport.scrollWidth);
+    const y = (viewport.scrollTop + viewport.clientHeight / 2) / Math.max(1, viewport.scrollHeight);
+    const label = value + '%';
+    if (value === 100) surface.style.removeProperty('--receipt-crop-zoom');
+    else surface.style.setProperty('--receipt-crop-zoom', label);
+    $('receiptCropZoomValue').textContent = label;
+    viewport.scrollLeft = x * viewport.scrollWidth - viewport.clientWidth / 2;
+    viewport.scrollTop = y * viewport.scrollHeight - viewport.clientHeight / 2;
+    if (wasFit && value > 100) setCropMode(true);
   }
 
   function cropPoint(event) {
@@ -278,22 +315,37 @@
 
   function wireCrop() {
     const surface = $('receiptCropSurface');
+    const viewport = $('receiptCropViewport');
+    $('receiptCropZoom').addEventListener('input', zoomCrop);
+    $('receiptCropMode').addEventListener('click', () => setCropMode(!cropPanning));
     surface.addEventListener('pointerdown', event => {
-      if (busy || $('receiptCropTools').hidden || event.button !== 0) return;
-      cropDrag = { ...cropPoint(event), pointerId: event.pointerId, previous: crop };
+      if (busy || cropDrag || $('receiptCropTools').hidden || event.button !== 0) return;
+      cropDrag = cropPanning
+        ? { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop, pointerId: event.pointerId }
+        : { ...cropPoint(event), pointerId: event.pointerId, previous: crop };
       surface.setPointerCapture?.(event.pointerId);
     });
     const drag = event => {
       if (cropDrag?.pointerId !== event.pointerId) return;
+      if (cropPanning) {
+        viewport.scrollLeft = cropDrag.left + cropDrag.x - event.clientX;
+        viewport.scrollTop = cropDrag.top + cropDrag.y - event.clientY;
+        return;
+      }
       const { x, y } = cropPoint(event);
       if (Math.abs(x - cropDrag.x) < 3 || Math.abs(y - cropDrag.y) < 3) return;
       updateCrop({ left: Math.min(x, cropDrag.x), right: Math.max(x, cropDrag.x),
         top: Math.min(y, cropDrag.y), bottom: Math.max(y, cropDrag.y) });
     };
     surface.addEventListener('pointermove', drag);
-    surface.addEventListener('pointerup', event => { drag(event); cropDrag = null; });
-    surface.addEventListener('pointercancel', () => {
-      if (cropDrag) updateCrop(cropDrag.previous);
+    surface.addEventListener('pointerup', event => {
+      if (cropDrag?.pointerId !== event.pointerId) return;
+      drag(event);
+      cropDrag = null;
+    });
+    surface.addEventListener('pointercancel', event => {
+      if (cropDrag?.pointerId !== event.pointerId) return;
+      if (!cropPanning) updateCrop(cropDrag.previous);
       cropDrag = null;
     });
     $('receiptCropTools').addEventListener('input', event => {
@@ -315,6 +367,7 @@
     $('receiptFields').disabled = value;
     $('receiptTextStage').disabled = value;
     $('receiptCropTools').disabled = value;
+    $('receiptCropViewTools').disabled = value;
     $('receiptEditCrop').disabled = value;
     $('receiptFile').disabled = value || !!draft;
     $('receiptTakePhoto').disabled = value || !!draft;

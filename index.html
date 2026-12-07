@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant" data-app-version="v1.24.3">
+<html lang="zh-Hant" data-app-version="v1.24.4">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#355947">
 <title>日日庫存 · 第二組 MVP</title>
@@ -76,14 +76,25 @@
   <div id="receiptProgress" class="tiny hidden">可隨時停止目前的處理。</div>
   <button id="discardReceipt" class="action line btn-wide" type="button" disabled>放棄這次匯入</button>
   <div id="receiptReview" class="hidden" aria-busy="false">
-    <div id="receiptCropSurface" class="receipt-crop-surface">
-      <img id="receiptPreview" class="receipt-preview" alt="待匯入的發票照片" draggable="false">
-      <div id="receiptCropBox" class="receipt-crop-box" aria-hidden="true" hidden></div>
+    <fieldset id="receiptCropViewTools" class="receipt-stage" hidden>
+      <legend>照片檢視</legend>
+      <div class="receipt-crop-view-tools">
+        <label for="receiptCropZoom">放大照片 <output id="receiptCropZoomValue" for="receiptCropZoom">100%</output>
+          <input id="receiptCropZoom" type="range" min="100" max="300" step="25" value="100">
+        </label>
+        <button id="receiptCropMode" class="action line" type="button">移動照片</button>
+      </div>
+    </fieldset>
+    <div id="receiptCropViewport" class="receipt-crop-viewport" tabindex="-1" aria-label="發票照片選區預覽">
+      <div id="receiptCropSurface" class="receipt-crop-surface">
+        <img id="receiptPreview" class="receipt-preview" alt="待匯入的發票照片" draggable="false">
+        <div id="receiptCropBox" class="receipt-crop-box" aria-hidden="true" hidden></div>
+      </div>
     </div>
     <button id="receiptEditCrop" class="action line btn-wide" type="button">選取辨識範圍</button>
     <fieldset id="receiptCropTools" class="receipt-stage" hidden>
       <legend>辨識範圍</legend>
-      <p class="tiny">在照片上從一角拖曳到另一角，框住所需明細。</p>
+      <p id="receiptCropHint" class="tiny">在照片上從一角拖曳到另一角，框住所需明細。</p>
       <details><summary>用滑桿調整範圍</summary>
         <div class="receipt-crop-sliders">
           <label>左側<input type="range" min="0" max="100" value="0" data-crop-edge="left"></label>
